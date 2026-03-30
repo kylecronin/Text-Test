@@ -74,25 +74,32 @@
 }
 
 - (void)buildControlsInContainer:(NSView *)container {
-    CGFloat y = 0;
     CGFloat rowHeight = 26;
-    CGFloat spacing = 8;
-    CGFloat labelWidth = 80;
+    CGFloat spacing = 6;
+    CGFloat labelWidth = 55;
 
-    // --- Edit Button ---
+    // Calculate total height first, then lay out top-to-bottom
+    // (y=0 is bottom in non-flipped view, so we build bottom-up)
+    NSInteger rowCount = 8; // edit, font, size+variant, colors, antialias+retina, scale
+    // Actually: edit, font, size, variant, colors, antialiasing+retina, scale = 7 rows
+    CGFloat totalHeight = 7 * rowHeight + 6 * spacing;
+    CGFloat y = totalHeight;
+
+    // --- Edit Button (top) ---
+    y -= rowHeight;
     self.editButton = [NSButton buttonWithTitle:@"Edit Text" target:self action:@selector(toggleEditing:)];
     [self.editButton setButtonType:NSButtonTypeToggle];
     self.editButton.alternateTitle = @"Done Editing";
-    self.editButton.frame = NSMakeRect(0, y, 200, rowHeight);
+    self.editButton.frame = NSMakeRect(0, y, 280, rowHeight);
     [container addSubview:self.editButton];
-    y += rowHeight + spacing;
 
     // --- Font Family ---
+    y -= (rowHeight + spacing);
     NSTextField *fontLabel = [NSTextField labelWithString:@"Font:"];
     fontLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
     [container addSubview:fontLabel];
 
-    self.fontFamilyPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 200, rowHeight) pullsDown:NO];
+    self.fontFamilyPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 225, rowHeight) pullsDown:NO];
     NSArray *families = [[NSFontManager sharedFontManager] availableFontFamilies];
     families = [families sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
     for (NSString *family in families) {
@@ -105,20 +112,20 @@
     self.fontFamilyPopup.target = self;
     self.fontFamilyPopup.action = @selector(fontSettingChanged:);
     [container addSubview:self.fontFamilyPopup];
-    y += rowHeight + spacing;
 
-    // --- Font Size ---
+    // --- Size + Variant (same row) ---
+    y -= (rowHeight + spacing);
     NSTextField *sizeLabel = [NSTextField labelWithString:@"Size:"];
     sizeLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
     [container addSubview:sizeLabel];
 
-    self.fontSizeField = [[NSTextField alloc] initWithFrame:NSMakeRect(labelWidth, y, 60, rowHeight)];
+    self.fontSizeField = [[NSTextField alloc] initWithFrame:NSMakeRect(labelWidth, y, 45, rowHeight)];
     self.fontSizeField.stringValue = @"14";
     self.fontSizeField.target = self;
     self.fontSizeField.action = @selector(fontSettingChanged:);
     [container addSubview:self.fontSizeField];
 
-    self.fontSizeStepper = [[NSStepper alloc] initWithFrame:NSMakeRect(labelWidth + 64, y, 19, rowHeight)];
+    self.fontSizeStepper = [[NSStepper alloc] initWithFrame:NSMakeRect(labelWidth + 47, y, 19, rowHeight)];
     self.fontSizeStepper.minValue = 4;
     self.fontSizeStepper.maxValue = 200;
     self.fontSizeStepper.integerValue = 14;
@@ -127,14 +134,8 @@
     self.fontSizeStepper.target = self;
     self.fontSizeStepper.action = @selector(stepperChanged:);
     [container addSubview:self.fontSizeStepper];
-    y += rowHeight + spacing;
 
-    // --- Variant ---
-    NSTextField *variantLabel = [NSTextField labelWithString:@"Variant:"];
-    variantLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
-    [container addSubview:variantLabel];
-
-    self.variantPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 200, rowHeight) pullsDown:NO];
+    self.variantPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth + 75, y, 130, rowHeight) pullsDown:NO];
     [self.variantPopup addItemWithTitle:@"Regular"];
     [self.variantPopup addItemWithTitle:@"Bold"];
     [self.variantPopup addItemWithTitle:@"Italic"];
@@ -142,28 +143,48 @@
     self.variantPopup.target = self;
     self.variantPopup.action = @selector(fontSettingChanged:);
     [container addSubview:self.variantPopup];
-    y += rowHeight + spacing;
 
-    // --- Antialiasing ---
+    // --- Foreground + Background Colors (same row) ---
+    y -= (rowHeight + spacing);
+    NSTextField *fgLabel = [NSTextField labelWithString:@"FG:"];
+    fgLabel.frame = NSMakeRect(0, y, 25, rowHeight);
+    [container addSubview:fgLabel];
+
+    self.foregroundColorWell = [[NSColorWell alloc] initWithFrame:NSMakeRect(25, y, 44, rowHeight)];
+    self.foregroundColorWell.color = [NSColor blackColor];
+    self.foregroundColorWell.target = self;
+    self.foregroundColorWell.action = @selector(foregroundColorChanged:);
+    [container addSubview:self.foregroundColorWell];
+
+    NSTextField *bgLabel = [NSTextField labelWithString:@"BG:"];
+    bgLabel.frame = NSMakeRect(80, y, 25, rowHeight);
+    [container addSubview:bgLabel];
+
+    self.backgroundColorWell = [[NSColorWell alloc] initWithFrame:NSMakeRect(105, y, 44, rowHeight)];
+    self.backgroundColorWell.color = [NSColor whiteColor];
+    self.backgroundColorWell.target = self;
+    self.backgroundColorWell.action = @selector(backgroundColorChanged:);
+    [container addSubview:self.backgroundColorWell];
+
+    // --- Antialiasing + Retina (same row) ---
+    y -= (rowHeight + spacing);
     self.antialiasCheckbox = [NSButton checkboxWithTitle:@"Antialiasing" target:self action:@selector(renderOptionChanged:)];
-    self.antialiasCheckbox.frame = NSMakeRect(0, y, 200, rowHeight);
+    self.antialiasCheckbox.frame = NSMakeRect(0, y, 120, rowHeight);
     self.antialiasCheckbox.state = NSControlStateValueOn;
     [container addSubview:self.antialiasCheckbox];
-    y += rowHeight + spacing;
 
-    // --- Retina ---
     self.retinaCheckbox = [NSButton checkboxWithTitle:@"Retina" target:self action:@selector(renderOptionChanged:)];
-    self.retinaCheckbox.frame = NSMakeRect(0, y, 200, rowHeight);
+    self.retinaCheckbox.frame = NSMakeRect(125, y, 100, rowHeight);
     self.retinaCheckbox.state = NSControlStateValueOn;
     [container addSubview:self.retinaCheckbox];
-    y += rowHeight + spacing;
 
     // --- Inspector Scale ---
+    y -= (rowHeight + spacing);
     NSTextField *scaleLabel = [NSTextField labelWithString:@"Scale:"];
     scaleLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
     [container addSubview:scaleLabel];
 
-    self.scalePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 200, rowHeight) pullsDown:NO];
+    self.scalePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 225, rowHeight) pullsDown:NO];
     [self.scalePopup addItemWithTitle:@"50%"];
     [self.scalePopup addItemWithTitle:@"100%"];
     [self.scalePopup addItemWithTitle:@"200%"];
@@ -174,34 +195,9 @@
     self.scalePopup.target = self;
     self.scalePopup.action = @selector(scaleChanged:);
     [container addSubview:self.scalePopup];
-    y += rowHeight + spacing;
-
-    // --- Background Color ---
-    NSTextField *bgLabel = [NSTextField labelWithString:@"Background:"];
-    bgLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
-    [container addSubview:bgLabel];
-
-    self.backgroundColorWell = [[NSColorWell alloc] initWithFrame:NSMakeRect(labelWidth, y, 44, rowHeight)];
-    self.backgroundColorWell.color = [NSColor whiteColor];
-    self.backgroundColorWell.target = self;
-    self.backgroundColorWell.action = @selector(backgroundColorChanged:);
-    [container addSubview:self.backgroundColorWell];
-    y += rowHeight + spacing;
-
-    // --- Foreground Color ---
-    NSTextField *fgLabel = [NSTextField labelWithString:@"Foreground:"];
-    fgLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
-    [container addSubview:fgLabel];
-
-    self.foregroundColorWell = [[NSColorWell alloc] initWithFrame:NSMakeRect(labelWidth, y, 44, rowHeight)];
-    self.foregroundColorWell.color = [NSColor blackColor];
-    self.foregroundColorWell.target = self;
-    self.foregroundColorWell.action = @selector(foregroundColorChanged:);
-    [container addSubview:self.foregroundColorWell];
-    y += rowHeight + spacing;
 
     // Set fixed height for controls container
-    NSLayoutConstraint *heightConstraint = [container.heightAnchor constraintEqualToConstant:y];
+    NSLayoutConstraint *heightConstraint = [container.heightAnchor constraintEqualToConstant:totalHeight];
     heightConstraint.active = YES;
 }
 
@@ -236,8 +232,10 @@
 - (void)renderText {
     if (!self.displayText || !self.currentFont) return;
 
-    CGFloat baseWidth = self.scrollView.contentSize.width;
-    if (baseWidth <= 0) baseWidth = 334; // fallback
+    CGFloat visibleWidth = self.scrollView.contentSize.width;
+    if (visibleWidth <= 0) visibleWidth = 334; // fallback
+    // Layout text at reduced width so scaled result fills the visible area
+    CGFloat baseWidth = visibleWidth / self.inspectorScale;
 
     // Set up text layout
     NSTextStorage *textStorage = [[NSTextStorage alloc] initWithString:self.displayText
@@ -271,27 +269,20 @@
     NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
     NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
 
-    // Create bitmap rep for controlling pixel resolution (retina vs 1x)
-    NSBitmapImageRep *bitmapRep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL
-                      pixelsWide:pixelWidth
-                      pixelsHigh:pixelHeight
-                   bitsPerSample:8
-                 samplesPerPixel:4
-                        hasAlpha:YES
-                        isPlanar:NO
-                  colorSpaceName:NSCalibratedRGBColorSpace
-                     bytesPerRow:0
-                    bitsPerPixel:0];
-    bitmapRep.size = NSMakeSize(textWidth, textHeight);
+    // Create a CGBitmapContext at the exact pixel resolution we want
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight,
+        8, 0, colorSpace, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
 
-    // Create image and draw with a properly flipped context
-    // (lockFocusFlipped:YES makes NSLayoutManager render glyphs correctly)
-    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(textWidth, textHeight)];
-    [image addRepresentation:bitmapRep];
-    [image lockFocusFlipped:YES];
+    // Flip Y and apply backing scale so drawing uses points with origin at top-left
+    CGContextTranslateCTM(cgCtx, 0, pixelHeight);
+    CGContextScaleCTM(cgCtx, backingScale, -backingScale);
 
-    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    // Wrap in a flipped NSGraphicsContext so NSLayoutManager renders glyphs correctly
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithCGContext:cgCtx flipped:YES];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
     [ctx setShouldAntialias:self.antialiased];
 
     // Fill background
@@ -303,7 +294,13 @@
     [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:NSZeroPoint];
     [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:NSZeroPoint];
 
-    [image unlockFocus];
+    [NSGraphicsContext restoreGraphicsState];
+
+    // Create image from the bitmap context
+    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+    CGContextRelease(cgCtx);
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
 
     // Update render view — ensure it fills the entire scroll view content area
     CGFloat scaledWidth = textWidth * self.inspectorScale;
@@ -314,6 +311,7 @@
 
     self.renderView.fillColor = self.textBackgroundColor;
     self.renderView.renderedImage = image;
+    self.renderView.imageDrawSize = NSMakeSize(scaledWidth, scaledHeight);
     [self.renderView setFrameSize:NSMakeSize(viewWidth, viewHeight)];
     [self.renderView setNeedsDisplay:YES];
 }

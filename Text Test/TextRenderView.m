@@ -16,11 +16,9 @@
     }
 
     if (self.renderedImage) {
-        // Draw image at top-left at its natural (already scaled) size
-        NSSize imgSize = self.renderedImage.size;
         [NSGraphicsContext saveGraphicsState];
         [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationNone];
-        [self.renderedImage drawInRect:NSMakeRect(0, 0, imgSize.width, imgSize.height)];
+        [self.renderedImage drawInRect:NSMakeRect(0, 0, self.imageDrawSize.width, self.imageDrawSize.height)];
         [NSGraphicsContext restoreGraphicsState];
     }
 }
