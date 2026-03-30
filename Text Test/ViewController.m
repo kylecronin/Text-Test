@@ -1,5 +1,6 @@
 #import "ViewController.h"
 #import "TextRenderView.h"
+#import <CoreText/CoreText.h>
 
 @implementation ViewController
 
@@ -265,73 +266,108 @@
     // Layout text at reduced width so scaled result fills the visible area
     CGFloat baseWidth = visibleWidth / self.inspectorScale;
 
-    // Set up text layout
-    NSTextStorage *textStorage = [[NSTextStorage alloc] initWithString:self.displayText
-                                                           attributes:@{
-        NSFontAttributeName: self.currentFont,
-        NSForegroundColorAttributeName: self.textForegroundColor
-    }];
-
-    NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
-    [textStorage addLayoutManager:layoutManager];
-
     CGFloat textInset = 8.0;
-    NSTextContainer *textContainer = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(baseWidth - textInset * 2, CGFLOAT_MAX)];
-    textContainer.lineFragmentPadding = 0;
-    [layoutManager addTextContainer:textContainer];
+    CGFloat contentWidth = baseWidth - textInset * 2;
 
-    // Force layout
-    [layoutManager ensureLayoutForTextContainer:textContainer];
-    NSRect usedRect = [layoutManager usedRectForTextContainer:textContainer];
+    // Use CoreText to measure text height
+    CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)self.currentFont.fontName,
+                                            self.currentFont.pointSize, NULL);
+    CTParagraphStyleSetting settings[] = {};
+    CTParagraphStyleRef paragraphStyle = CTParagraphStyleCreate(settings, 0);
+
+    NSDictionary *attrs = @{
+        (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
+        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)self.textForegroundColor.CGColor,
+        (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle
+    };
+
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(NULL,
+        (__bridge CFStringRef)self.displayText, (__bridge CFDictionaryRef)attrs);
+
+    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(attrStr);
+
+    // Measure how much height the text needs
+    CFRange fitRange;
+    CGSize suggestedSize = CTFramesetterSuggestFrameSizeWithConstraints(framesetter,
+        CFRangeMake(0, 0), NULL, CGSizeMake(contentWidth, CGFLOAT_MAX), &fitRange);
 
     CGFloat textWidth = baseWidth;
-    CGFloat textHeight = ceil(usedRect.size.height) + textInset * 2;
+    CGFloat textHeight = ceil(suggestedSize.height) + textInset * 2;
     if (textHeight < 40) textHeight = 40;
 
     // Determine backing scale
     CGFloat backingScale = 1.0;
     if (self.retinaEnabled) {
         backingScale = self.view.window.backingScaleFactor;
-        if (backingScale < 1.0) backingScale = 2.0; // fallback for retina
+        if (backingScale < 1.0) backingScale = 2.0;
     }
 
     NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
     NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
 
-    // Create bitmap rep at exact pixel resolution (controls retina vs 1x)
-    NSBitmapImageRep *bitmapRep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL
-                      pixelsWide:pixelWidth
-                      pixelsHigh:pixelHeight
-                   bitsPerSample:8
-                 samplesPerPixel:4
-                        hasAlpha:YES
-                        isPlanar:NO
-                  colorSpaceName:NSCalibratedRGBColorSpace
-                     bytesPerRow:0
-                    bitsPerPixel:0];
-    bitmapRep.size = NSMakeSize(textWidth, textHeight);
+    // Create CGBitmapContext at exact pixel dimensions for resolution control
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight, 8, 0,
+        colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(colorSpace);
 
-    // Use lockFocusFlipped:YES which is the only reliable way to get
-    // NSLayoutManager to render glyphs correctly in a flipped context
-    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(textWidth, textHeight)];
-    [image addRepresentation:bitmapRep];
-    [image lockFocusFlipped:YES];
+    if (!cgCtx) {
+        CFRelease(framesetter);
+        CFRelease(attrStr);
+        CFRelease(paragraphStyle);
+        CFRelease(ctFont);
+        return;
+    }
 
-    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
-    [ctx setShouldAntialias:self.antialiased];
+    // Scale from points to pixels
+    CGContextScaleCTM(cgCtx, backingScale, backingScale);
+
+    // Flip coordinate system so y=0 is at top (CoreText uses the CTM directly,
+    // no isFlipped check, so this is all we need for correct orientation)
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    // Configure antialiasing
+    CGContextSetShouldAntialias(cgCtx, self.antialiased);
+    CGContextSetShouldSmoothFonts(cgCtx, self.antialiased);
 
     // Fill background
-    [self.textBackgroundColor setFill];
-    NSRectFill(NSMakeRect(0, 0, textWidth, textHeight));
+    NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, bgRGB.redComponent, bgRGB.greenComponent,
+                             bgRGB.blueComponent, bgRGB.alphaComponent);
+    CGContextFillRect(cgCtx, CGRectMake(0, 0, textWidth, textHeight));
 
-    // Draw text glyphs with inset from edges
-    NSPoint textOrigin = NSMakePoint(textInset, textInset);
-    NSRange glyphRange = [layoutManager glyphRangeForTextContainer:textContainer];
-    [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:textOrigin];
-    [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:textOrigin];
+    // Draw text with CoreText — note: CTFrameDraw draws in CG coordinates
+    // (y=0 at bottom), but we've flipped the CTM so we need to set up the
+    // path rect in our flipped coordinate system. In our flipped space,
+    // the text rect top-left is (textInset, textInset).
+    // After our flip transform, CG sees this as bottom-up, which is what
+    // CoreText expects. We just need to un-flip the text rect for CoreText.
+    CGContextSaveGState(cgCtx);
+    // Undo the flip for CoreText: it handles its own text direction
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+    // Now we're back in standard CG coordinates (y=0 at bottom)
+    CGRect textRect = CGRectMake(textInset, textInset, contentWidth, textHeight - textInset * 2);
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPathAddRect(path, NULL, textRect);
+    CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, NULL);
+    CTFrameDraw(frame, cgCtx);
+    CFRelease(frame);
+    CGPathRelease(path);
+    CGContextRestoreGState(cgCtx);
 
-    [image unlockFocus];
+    // Create NSImage from the bitmap context
+    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+    CGContextRelease(cgCtx);
+
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
+
+    CFRelease(framesetter);
+    CFRelease(attrStr);
+    CFRelease(paragraphStyle);
+    CFRelease(ctFont);
 
     // Update render view — ensure it fills the entire scroll view content area
     CGFloat scaledWidth = textWidth * self.inspectorScale;
