@@ -6,7 +6,7 @@
 #pragma mark - View Lifecycle
 
 - (void)loadView {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 700)];
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 450)];
 }
 
 - (void)viewDidLoad {
@@ -60,15 +60,16 @@
     self.scrollView.documentView = self.renderView;
 
     // Layout: scroll view on top, controls on bottom
+    CGFloat margin = 12;
     [NSLayoutConstraint activateConstraints:@[
-        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:8],
-        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:8],
-        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-8],
+        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:margin],
+        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:margin],
+        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-margin],
 
-        [controlsContainer.topAnchor constraintEqualToAnchor:self.scrollView.bottomAnchor constant:8],
-        [controlsContainer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:8],
-        [controlsContainer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-8],
-        [controlsContainer.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-8],
+        [controlsContainer.topAnchor constraintEqualToAnchor:self.scrollView.bottomAnchor constant:margin],
+        [controlsContainer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:margin],
+        [controlsContainer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-margin],
+        [controlsContainer.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-margin],
     ]];
 
     [self buildControlsInContainer:controlsContainer];
@@ -76,13 +77,10 @@
 
 - (void)buildControlsInContainer:(NSView *)container {
     CGFloat rowHeight = 26;
-    CGFloat spacing = 6;
+    CGFloat spacing = 8;
     CGFloat labelWidth = 55;
 
-    // Calculate total height first, then lay out top-to-bottom
-    // (y=0 is bottom in non-flipped view, so we build bottom-up)
-    NSInteger rowCount = 8; // edit, font, size+variant, colors, antialias+retina, scale
-    // Actually: edit, font, size, variant, colors, antialiasing+retina, scale = 7 rows
+    // 7 rows with spacing between them
     CGFloat totalHeight = 7 * rowHeight + 6 * spacing;
     CGFloat y = totalHeight;
 
@@ -248,8 +246,9 @@
     NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
     [textStorage addLayoutManager:layoutManager];
 
-    NSTextContainer *textContainer = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(baseWidth, CGFLOAT_MAX)];
-    textContainer.lineFragmentPadding = 5.0;
+    CGFloat textInset = 8.0;
+    NSTextContainer *textContainer = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(baseWidth - textInset * 2, CGFLOAT_MAX)];
+    textContainer.lineFragmentPadding = 0;
     [layoutManager addTextContainer:textContainer];
 
     // Force layout
@@ -257,7 +256,7 @@
     NSRect usedRect = [layoutManager usedRectForTextContainer:textContainer];
 
     CGFloat textWidth = baseWidth;
-    CGFloat textHeight = ceil(usedRect.size.height) + 10; // small padding
+    CGFloat textHeight = ceil(usedRect.size.height) + textInset * 2;
     if (textHeight < 40) textHeight = 40;
 
     // Determine backing scale
@@ -290,10 +289,11 @@
     [self.textBackgroundColor setFill];
     NSRectFill(NSMakeRect(0, 0, textWidth, textHeight));
 
-    // Draw text glyphs
+    // Draw text glyphs with inset from edges
+    NSPoint textOrigin = NSMakePoint(textInset, textInset);
     NSRange glyphRange = [layoutManager glyphRangeForTextContainer:textContainer];
-    [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:NSZeroPoint];
-    [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:NSZeroPoint];
+    [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:textOrigin];
+    [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:textOrigin];
 
     [NSGraphicsContext restoreGraphicsState];
 
@@ -329,6 +329,8 @@
         self.textView.backgroundColor = self.textBackgroundColor;
         self.textView.textColor = self.textForegroundColor;
         self.textView.insertionPointColor = self.textForegroundColor;
+        self.textView.textContainerInset = NSMakeSize(8, 8);
+        self.textView.textContainer.lineFragmentPadding = 0;
         self.textView.textContainer.containerSize = NSMakeSize(self.scrollView.contentSize.width, CGFLOAT_MAX);
         self.textView.textContainer.widthTracksTextView = YES;
         [self.textView setFrameSize:NSMakeSize(self.scrollView.contentSize.width, 0)];
