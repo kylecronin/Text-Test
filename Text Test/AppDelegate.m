@@ -7,22 +7,40 @@
 //
 
 #import "AppDelegate.h"
+#import "ViewController.h"
 
 @interface AppDelegate ()
 
-@property (weak) IBOutlet NSWindow *window;
+@property (strong) NSWindow *window;
+@property (strong) ViewController *viewController;
+
 @end
 
 @implementation AppDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification {
-    // Insert code here to initialize your application
-}
+    NSUInteger styleMask = NSTitledWindowMask | NSClosableWindowMask |
+                           NSMiniaturizableWindowMask | NSResizableWindowMask;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 270)
+                                              styleMask:styleMask
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window setTitle:@"Text Test"];
+    [self.window center];
 
+    self.viewController = [[ViewController alloc] init];
+    self.viewController.view.frame = ((NSView *)self.window.contentView).bounds;
+    self.viewController.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self.window.contentView addSubview:self.viewController.view];
+
+    [self.window makeKeyAndOrderFront:nil];
+}
 
 - (void)applicationWillTerminate:(NSNotification *)aNotification {
-    // Insert code here to tear down your application
 }
 
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    return YES;
+}
 
 @end

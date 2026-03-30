@@ -9,8 +9,8 @@
 /* Begin PBXBuildFile section */
 		27CB9E872F79ED970078478C /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 27CB9E862F79ED970078478C /* AppDelegate.m */; };
 		27CB9E892F79ED980078478C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 27CB9E882F79ED980078478C /* Assets.xcassets */; };
-		27CB9E8C2F79ED980078478C /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 27CB9E8A2F79ED980078478C /* MainMenu.xib */; };
 		27CB9E8F2F79ED980078478C /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 27CB9E8E2F79ED980078478C /* main.m */; };
+		27E7C9642F79F03A00FE24A5 /* ViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 27E7C9632F79F03A00FE24A5 /* ViewController.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -18,10 +18,11 @@
 		27CB9E852F79ED970078478C /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		27CB9E862F79ED970078478C /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
 		27CB9E882F79ED980078478C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		27CB9E8B2F79ED980078478C /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
 		27CB9E8D2F79ED980078478C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		27CB9E8E2F79ED980078478C /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
 		27CB9E902F79ED980078478C /* Text_Test.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Text_Test.entitlements; sourceTree = "<group>"; };
+		27E7C9622F79F03900FE24A5 /* ViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ViewController.h; sourceTree = "<group>"; };
+		27E7C9632F79F03A00FE24A5 /* ViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ViewController.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -57,10 +58,11 @@
 				27CB9E852F79ED970078478C /* AppDelegate.h */,
 				27CB9E862F79ED970078478C /* AppDelegate.m */,
 				27CB9E882F79ED980078478C /* Assets.xcassets */,
-				27CB9E8A2F79ED980078478C /* MainMenu.xib */,
 				27CB9E8D2F79ED980078478C /* Info.plist */,
 				27CB9E8E2F79ED980078478C /* main.m */,
 				27CB9E902F79ED980078478C /* Text_Test.entitlements */,
+				27E7C9622F79F03900FE24A5 /* ViewController.h */,
+				27E7C9632F79F03A00FE24A5 /* ViewController.m */,
 			);
 			path = "Text Test";
 			sourceTree = "<group>";
@@ -123,7 +125,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				27CB9E892F79ED980078478C /* Assets.xcassets in Resources */,
-				27CB9E8C2F79ED980078478C /* MainMenu.xib in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -134,23 +135,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				27E7C9642F79F03A00FE24A5 /* ViewController.m in Sources */,
 				27CB9E8F2F79ED980078478C /* main.m in Sources */,
 				27CB9E872F79ED970078478C /* AppDelegate.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
-
-/* Begin PBXVariantGroup section */
-		27CB9E8A2F79ED980078478C /* MainMenu.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				27CB9E8B2F79ED980078478C /* Base */,
-			);
-			name = MainMenu.xib;
-			sourceTree = "<group>";
-		};
-/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		27CB9E912F79ED980078478C /* Debug */ = {
@@ -203,7 +194,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.15;
+				MACOSX_DEPLOYMENT_TARGET = 10.7;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -255,7 +246,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.15;
+				MACOSX_DEPLOYMENT_TARGET = 10.7;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
