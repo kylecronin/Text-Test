@@ -21,8 +21,9 @@
     self.inspectorScale = 1.0;
     self.isEditing = NO;
 
-    [self updateFont];
     [self buildUI];
+    [self loadSettings];
+    [self updateFont];
     [self renderText];
 }
 
@@ -340,6 +341,7 @@
         self.displayText = [self.textView.string copy];
         self.scrollView.documentView = self.renderView;
         [self renderText];
+        [self saveSettings];
     }
 }
 
@@ -350,6 +352,7 @@
     } else {
         [self renderText];
     }
+    [self saveSettings];
 }
 
 - (void)stepperChanged:(id)sender {
@@ -361,6 +364,7 @@
     self.antialiased = (self.antialiasCheckbox.state == NSControlStateValueOn);
     self.retinaEnabled = (self.retinaCheckbox.state == NSControlStateValueOn);
     [self renderText];
+    [self saveSettings];
 }
 
 - (void)scaleChanged:(id)sender {
@@ -368,6 +372,7 @@
     NSInteger percent = [[title stringByReplacingOccurrencesOfString:@"%" withString:@""] integerValue];
     self.inspectorScale = percent / 100.0;
     [self renderText];
+    [self saveSettings];
 }
 
 - (void)backgroundColorChanged:(id)sender {
@@ -377,6 +382,7 @@
     } else {
         [self renderText];
     }
+    [self saveSettings];
 }
 
 - (void)foregroundColorChanged:(id)sender {
@@ -387,6 +393,7 @@
     } else {
         [self renderText];
     }
+    [self saveSettings];
 }
 
 #pragma mark - Layout
@@ -395,6 +402,77 @@
     [super viewDidLayout];
     if (!self.isEditing) {
         [self renderText];
+    }
+}
+
+#pragma mark - Persistence
+
+- (void)saveSettings {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+    [defaults setObject:self.displayText forKey:@"displayText"];
+    [defaults setObject:self.fontFamilyPopup.titleOfSelectedItem forKey:@"fontFamily"];
+    [defaults setInteger:self.fontSizeStepper.integerValue forKey:@"fontSize"];
+    [defaults setObject:self.variantPopup.titleOfSelectedItem forKey:@"fontVariant"];
+    [defaults setBool:self.antialiased forKey:@"antialiased"];
+    [defaults setBool:self.retinaEnabled forKey:@"retinaEnabled"];
+    [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
+
+    NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
+    [defaults setObject:bgData forKey:@"backgroundColor"];
+    NSData *fgData = [NSArchiver archivedDataWithRootObject:self.textForegroundColor];
+    [defaults setObject:fgData forKey:@"foregroundColor"];
+}
+
+- (void)loadSettings {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+    if ([defaults objectForKey:@"displayText"]) {
+        self.displayText = [defaults stringForKey:@"displayText"];
+    }
+
+    NSString *family = [defaults stringForKey:@"fontFamily"];
+    if (family) {
+        [self.fontFamilyPopup selectItemWithTitle:family];
+    }
+
+    NSInteger fontSize = [defaults integerForKey:@"fontSize"];
+    if (fontSize >= 4) {
+        self.fontSizeField.integerValue = fontSize;
+        self.fontSizeStepper.integerValue = fontSize;
+    }
+
+    NSString *variant = [defaults stringForKey:@"fontVariant"];
+    if (variant) {
+        [self.variantPopup selectItemWithTitle:variant];
+    }
+
+    if ([defaults objectForKey:@"antialiased"]) {
+        self.antialiased = [defaults boolForKey:@"antialiased"];
+        self.antialiasCheckbox.state = self.antialiased ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+
+    if ([defaults objectForKey:@"retinaEnabled"]) {
+        self.retinaEnabled = [defaults boolForKey:@"retinaEnabled"];
+        self.retinaCheckbox.state = self.retinaEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+
+    if ([defaults objectForKey:@"inspectorScale"]) {
+        self.inspectorScale = [defaults doubleForKey:@"inspectorScale"];
+        NSString *scaleTitle = [NSString stringWithFormat:@"%d%%", (int)(self.inspectorScale * 100)];
+        [self.scalePopup selectItemWithTitle:scaleTitle];
+    }
+
+    NSData *bgData = [defaults objectForKey:@"backgroundColor"];
+    if (bgData) {
+        self.textBackgroundColor = [NSUnarchiver unarchiveObjectWithData:bgData];
+        self.backgroundColorWell.color = self.textBackgroundColor;
+    }
+
+    NSData *fgData = [defaults objectForKey:@"foregroundColor"];
+    if (fgData) {
+        self.textForegroundColor = [NSUnarchiver unarchiveObjectWithData:fgData];
+        self.foregroundColorWell.color = self.textForegroundColor;
     }
 }
 
