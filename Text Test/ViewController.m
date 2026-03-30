@@ -4,6 +4,10 @@
 #import <CoreText/CoreText.h>
 #import <dlfcn.h>
 
+// Big-endian byte reading helpers for font table parsing
+static inline uint16_t readBE16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
+static inline uint32_t readBE32(const uint8_t *p) { return (uint32_t)(p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]); }
+
 // Private CG SPI for font hinting control — not in public headers
 typedef void (*CGContextSetAllowsFontHintingFunc)(CGContextRef, bool);
 static CGContextSetAllowsFontHintingFunc _setAllowsFontHinting;
@@ -34,6 +38,247 @@ static void _resolveFontHintingSPI(void) {
     [button setTarget:self];
     [button setAction:action];
     return button;
+}
+
+#pragma mark - bdat Advance Lookup via CTFontCopyTable
+
+// Read bitmap strike advance for a glyph from bloc/bdat tables obtained via CTFontCopyTable.
+// This works regardless of font file format (.dfont, .ttf, etc.)
++ (uint8_t)bdatAdvanceForGlyphID:(CGGlyph)glyphID
+                             ppem:(NSInteger)ppem
+                         blocBytes:(const uint8_t *)bloc blocLength:(CFIndex)blocLen
+                         bdatBytes:(const uint8_t *)bdat bdatLength:(CFIndex)bdatLen {
+    if (blocLen < 8) return 0;
+
+    uint32_t numSizes = readBE32(bloc + 4);
+
+    for (uint32_t s = 0; s < numSizes; s++) {
+        uint32_t so = 8 + s * 48;
+        if (so + 48 > (uint32_t)blocLen) break;
+
+        uint8_t ppemX = bloc[so + 44];
+        if (ppemX != ppem) continue;
+
+        uint32_t indexSubTableArrayOffset = readBE32(bloc + so);
+        uint32_t numberOfIndexSubTables = readBE32(bloc + so + 8);
+
+        // Iterate indexSubTables to find the one covering this glyph
+        for (uint32_t t = 0; t < numberOfIndexSubTables; t++) {
+            uint32_t entryOff = indexSubTableArrayOffset + t * 8;
+            if (entryOff + 8 > (uint32_t)blocLen) break;
+
+            uint16_t subFirstGlyph = readBE16(bloc + entryOff);
+            uint16_t subLastGlyph = readBE16(bloc + entryOff + 2);
+            uint32_t additionalOffset = readBE32(bloc + entryOff + 4);
+
+            if (glyphID < subFirstGlyph || glyphID > subLastGlyph) continue;
+
+            uint32_t indexSubTableAbs = indexSubTableArrayOffset + additionalOffset;
+            if (indexSubTableAbs + 8 > (uint32_t)blocLen) return 0;
+
+            uint16_t indexFormat = readBE16(bloc + indexSubTableAbs);
+            uint16_t imageFormat = readBE16(bloc + indexSubTableAbs + 2);
+            uint32_t imageDataOffset = readBE32(bloc + indexSubTableAbs + 4);
+
+            // We support indexFormat 3 (short offsets) with imageFormat 6 (bigGlyphMetrics + bitmap)
+            if (indexFormat != 3 || imageFormat != 6) return 0;
+
+            uint32_t offsetArrayStart = indexSubTableAbs + 8;
+            uint32_t idx = glyphID - subFirstGlyph;
+            uint32_t offArrPos = offsetArrayStart + idx * 2;
+            if (offArrPos + 4 > (uint32_t)blocLen) return 0;
+
+            uint16_t glyphOff = readBE16(bloc + offArrPos);
+            uint16_t nextOff = readBE16(bloc + offArrPos + 2);
+
+            if (nextOff <= glyphOff) return 0; // no bitmap
+
+            uint32_t dataStart = imageDataOffset + glyphOff;
+            if (dataStart + 8 > (uint32_t)bdatLen) return 0;
+
+            // bigGlyphMetrics: byte 4 = horiAdvance
+            return bdat[dataStart + 4];
+        }
+    }
+
+    return 0;
+}
+
+#pragma mark - NFNT Advance Lookup from .dfont
+
+// Parse a .dfont resource fork file to extract per-character bitmap advance widths.
+// Strategy: 1) Find NFNT resources for the ppem. 2) If none, find the sfnt resource
+// and read bloc/bdat tables from within it (the TrueType bitmap strike tables).
+// Returns nil if the file is not a .dfont or has no bitmap data for the requested ppem.
++ (NSDictionary *)nfntAdvancesFromFontPath:(NSString *)path ppem:(NSInteger)ppem {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data || data.length < 16) return nil;
+
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSUInteger length = data.length;
+
+    // Resource fork header
+    uint32_t dataOffset = readBE32(bytes + 0);
+    uint32_t mapOffset = readBE32(bytes + 4);
+
+    // Basic validation: check offsets are reasonable
+    if (dataOffset > length || mapOffset > length || mapOffset + 30 > length) return nil;
+
+    // Resource map: type list offset at mapOffset+24
+    uint16_t typeListOffset = readBE16(bytes + mapOffset + 24);
+    uint32_t typeListAbs = mapOffset + typeListOffset;
+    if (typeListAbs + 2 > length) return nil;
+
+    uint16_t numTypesMinusOne = readBE16(bytes + typeListAbs);
+    uint16_t numTypes = numTypesMinusOne + 1;
+
+    // First pass: look for NFNT/FONT resources
+    // Second pass: look for sfnt resource and parse bloc/bdat inside it
+    const uint8_t *sfntData = NULL;
+    uint32_t sfntLength = 0;
+
+    for (uint16_t t = 0; t < numTypes; t++) {
+        uint32_t typeEntryOff = typeListAbs + 2 + t * 8;
+        if (typeEntryOff + 8 > length) break;
+
+        uint32_t typeCode = readBE32(bytes + typeEntryOff);
+        uint16_t numResMinusOne = readBE16(bytes + typeEntryOff + 4);
+        uint16_t refListOffset = readBE16(bytes + typeEntryOff + 6);
+        uint16_t numResources = numResMinusOne + 1;
+        uint32_t refListAbs = typeListAbs + refListOffset;
+
+        if (typeCode == 'NFNT' || typeCode == 'FONT') {
+            // Try NFNT resources
+            for (uint16_t r = 0; r < numResources; r++) {
+                uint32_t refOff = refListAbs + r * 12;
+                if (refOff + 12 > length) break;
+
+                uint16_t resID = readBE16(bytes + refOff);
+                uint32_t resDataOff = ((uint32_t)bytes[refOff + 5] << 16) |
+                                      ((uint32_t)bytes[refOff + 6] << 8) |
+                                      (uint32_t)bytes[refOff + 7];
+
+                NSInteger resPPEM = resID % 128;
+                if (resPPEM != ppem) continue;
+
+                uint32_t resAbsOff = dataOffset + resDataOff;
+                if (resAbsOff + 4 > length) continue;
+                uint32_t resLength = readBE32(bytes + resAbsOff);
+                uint32_t nfntStart = resAbsOff + 4;
+                if (nfntStart + 26 > length || resLength < 26) continue;
+
+                const uint8_t *nfnt = bytes + nfntStart;
+                uint16_t firstChar = readBE16(nfnt + 2);
+                uint16_t lastChar = readBE16(nfnt + 4);
+                uint16_t oWTLoc = readBE16(nfnt + 16);
+
+                uint32_t widthTableByteOff = (uint32_t)oWTLoc * 2;
+                uint32_t numEntries = lastChar - firstChar + 2;
+                if (widthTableByteOff + numEntries * 2 > resLength) continue;
+
+                NSMutableDictionary *advances = [NSMutableDictionary dictionary];
+                for (uint32_t c = 0; c < numEntries; c++) {
+                    uint32_t entryOff = widthTableByteOff + c * 2;
+                    uint8_t charBitmapOffset = nfnt[entryOff];
+                    uint8_t charWidth = nfnt[entryOff + 1];
+                    if (charBitmapOffset == 0xFF && charWidth == 0xFF) continue;
+                    [advances setObject:@(charWidth) forKey:@(firstChar + c)];
+                }
+                if (advances.count > 0) return advances;
+            }
+        } else if (typeCode == 'sfnt') {
+            // Remember the sfnt resource for later parsing
+            if (numResources > 0 && refListAbs + 12 <= length) {
+                uint32_t resDataOff = ((uint32_t)bytes[refListAbs + 5] << 16) |
+                                      ((uint32_t)bytes[refListAbs + 6] << 8) |
+                                      (uint32_t)bytes[refListAbs + 7];
+                uint32_t resAbsOff = dataOffset + resDataOff;
+                if (resAbsOff + 4 <= length) {
+                    sfntLength = readBE32(bytes + resAbsOff);
+                    sfntData = bytes + resAbsOff + 4;
+                    if (resAbsOff + 4 + sfntLength > length) {
+                        sfntData = NULL;
+                        sfntLength = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    // No NFNT found — try parsing bloc/bdat from sfnt resource
+    if (!sfntData || sfntLength < 12) return nil;
+
+    // Parse sfnt TrueType table directory
+    uint16_t numTables = readBE16(sfntData + 4);
+    const uint8_t *blocTab = NULL; CFIndex blocTabLen = 0;
+    const uint8_t *bdatTab = NULL; CFIndex bdatTabLen = 0;
+    const uint8_t *cmapTab = NULL; CFIndex cmapTabLen = 0;
+
+    for (uint16_t i = 0; i < numTables; i++) {
+        uint32_t tOff = 12 + i * 16;
+        if (tOff + 16 > sfntLength) break;
+
+        uint32_t tag = readBE32(sfntData + tOff);
+        uint32_t tableOffset = readBE32(sfntData + tOff + 8);
+        uint32_t tableLength = readBE32(sfntData + tOff + 12);
+
+        if (tableOffset + tableLength > sfntLength) continue;
+
+        if (tag == 'bloc' || tag == 'EBLC') { blocTab = sfntData + tableOffset; blocTabLen = tableLength; }
+        else if (tag == 'bdat' || tag == 'EBDT') { bdatTab = sfntData + tableOffset; bdatTabLen = tableLength; }
+        else if (tag == 'cmap') { cmapTab = sfntData + tableOffset; cmapTabLen = tableLength; }
+    }
+
+    if (!blocTab || !bdatTab || !cmapTab) return nil;
+
+    // Parse cmap to build character→glyphID mapping (format 12 preferred)
+    if (cmapTabLen < 4) return nil;
+    uint16_t numSubtables = readBE16(cmapTab + 2);
+    const uint8_t *cmapSubtable = NULL;
+
+    for (uint16_t i = 0; i < numSubtables; i++) {
+        uint32_t recOff = 4 + i * 8;
+        if (recOff + 8 > cmapTabLen) break;
+        uint32_t subtableOffset = readBE32(cmapTab + recOff + 4);
+        if (subtableOffset + 2 > cmapTabLen) continue;
+        uint16_t fmt = readBE16(cmapTab + subtableOffset);
+        if (fmt == 12) { cmapSubtable = cmapTab + subtableOffset; break; }
+    }
+    if (!cmapSubtable) return nil;
+
+    // Use cmap format 12 to map chars, then get bdat advances
+    if (cmapSubtable + 16 > cmapTab + cmapTabLen) return nil;
+    uint32_t nGroups = readBE32(cmapSubtable + 12);
+
+    // Build advances for ASCII printable range (covers most text)
+    NSMutableDictionary *advances = [NSMutableDictionary dictionary];
+    for (unichar ch = 0; ch < 256; ch++) {
+        // cmap format 12 lookup
+        uint32_t glyphID = 0;
+        for (uint32_t g = 0; g < nGroups; g++) {
+            uint32_t gOff = 16 + g * 12;
+            if (cmapSubtable + gOff + 12 > cmapTab + cmapTabLen) break;
+            uint32_t startChar = readBE32(cmapSubtable + gOff);
+            uint32_t endChar = readBE32(cmapSubtable + gOff + 4);
+            uint32_t startGlyph = readBE32(cmapSubtable + gOff + 8);
+            if (ch >= startChar && ch <= endChar) {
+                glyphID = startGlyph + (ch - startChar);
+                break;
+            }
+        }
+        if (glyphID == 0 && ch != 0) continue;
+
+        // Look up bdat advance for this glyph
+        uint8_t adv = [ViewController bdatAdvanceForGlyphID:(CGGlyph)glyphID
+                                                       ppem:ppem
+                                                  blocBytes:blocTab blocLength:blocTabLen
+                                                  bdatBytes:bdatTab bdatLength:bdatTabLen];
+        if (adv > 0) {
+            [advances setObject:@(adv) forKey:@(ch)];
+        }
+    }
+
+    return advances.count > 0 ? advances : nil;
 }
 
 #pragma mark - View Lifecycle
@@ -633,39 +878,75 @@ static void _resolveFontHintingSPI(void) {
                                   contentWidth:(CGFloat)contentWidth
                                      textWidth:(CGFloat *)outTextWidth
                                     textHeight:(CGFloat *)outTextHeight {
-    // Render glyphs using CTFontDrawGlyphs but positioned at bdat bitmap strike advances.
-    // These advances are baked into the font file and identical on every macOS version.
+    // Render text using bitmap strike pixel data for correct glyph shapes and spacing.
+    // Uses BitmapFontRenderer which now handles both .ttf and .dfont files.
+    // Falls back to CTFontDrawGlyphs only if no bitmap strike is available.
 
     NSFont *font = self.currentFont;
     CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)font.fontName,
                                             font.pointSize, NULL);
-
-    // Ensure bitmap renderer is initialized
-    NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
-    NSString *fontPath = fontURL.path;
-    if (fontPath && (!self.bitmapRenderer || ![fontPath isEqualToString:self.bitmapRenderer.fontPath])) {
-        self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
-    }
-
     NSInteger ppem = (NSInteger)round(font.pointSize);
 
-    // Get glyphs for CTFontDrawGlyphs
+    NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
+    NSString *fontPath = fontURL.path;
+
+    // Check if CTFontCopyTable can provide bdat data directly
+    CFDataRef blocData = CTFontCopyTable(ctFont, 'bloc', 0);
+    if (!blocData) blocData = CTFontCopyTable(ctFont, 'EBLC', 0);
+    CFDataRef bdatTableData = CTFontCopyTable(ctFont, 'bdat', 0);
+    if (!bdatTableData) bdatTableData = CTFontCopyTable(ctFont, 'EBDT', 0);
+
+    const uint8_t *blocBytes = blocData ? CFDataGetBytePtr(blocData) : NULL;
+    CFIndex blocLen = blocData ? CFDataGetLength(blocData) : 0;
+    const uint8_t *bdatBytes = bdatTableData ? CFDataGetBytePtr(bdatTableData) : NULL;
+    CFIndex bdatLen = bdatTableData ? CFDataGetLength(bdatTableData) : 0;
+
+    BOOL hasBdatViaCTFont = (blocBytes && bdatBytes);
+
+    // When CTFontCopyTable can't access bdat (e.g. .dfont on 10.7/10.15),
+    // use BitmapFontRenderer for true bitmap pixel rendering instead of CTFontDrawGlyphs
+    // (outline glyphs have different shapes/bearings that cause collisions at bitmap positions).
+    if (!hasBdatViaCTFont && fontPath) {
+        if (!self.bitmapRenderer || ![fontPath isEqualToString:self.bitmapRenderer.fontPath]) {
+            self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
+        }
+        NSInteger bitmapPPEM = 0;
+        if (self.bitmapRenderer) {
+            bitmapPPEM = [self.bitmapRenderer nearestPPEM:ppem];
+            if (bitmapPPEM != ppem) bitmapPPEM = 0;
+        }
+        if (bitmapPPEM > 0) {
+            if (blocData) CFRelease(blocData);
+            if (bdatTableData) CFRelease(bdatTableData);
+            CFRelease(ctFont);
+            return [self renderBitmapStrikesWithBaseWidth:baseWidth
+                                                textInset:textInset
+                                             contentWidth:contentWidth
+                                                textWidth:outTextWidth
+                                               textHeight:outTextHeight];
+        }
+    }
+
+    // If no bdat from CTFontCopyTable, try NFNT advances from .dfont
+    NSDictionary *nfntAdvances = nil;
+    if (!hasBdatViaCTFont && fontPath) {
+        nfntAdvances = [ViewController nfntAdvancesFromFontPath:fontPath ppem:ppem];
+    }
+
+    // Get glyphs
     NSInteger charCount = (NSInteger)self.displayText.length;
     UniChar *characters = malloc(sizeof(UniChar) * charCount);
     CGGlyph *glyphs = malloc(sizeof(CGGlyph) * charCount);
     [self.displayText getCharacters:characters range:NSMakeRange(0, charCount)];
     CTFontGetGlyphsForCharacters(ctFont, characters, glyphs, charCount);
 
-    // Get bdat advances and compute positions
+    // Get bitmap advances and compute positions
     CGFloat *xPositions = malloc(sizeof(CGFloat) * charCount);
     CGFloat curX = 0;
 
-    // Get line metrics from bitmap renderer
-    CGFloat ascender = 0, descender = 0;
-    if (self.bitmapRenderer) {
-        [self.bitmapRenderer getMetricsForPPEM:ppem ascender:&ascender descender:&descender];
-    }
-    CGFloat lineHeight = ascender - descender;
+    CGFloat ascender = CTFontGetAscent(ctFont);
+    CGFloat descender = CTFontGetDescent(ctFont);
+    CGFloat lineHeight = ceil(ascender + descender + CTFontGetLeading(ctFont));
     if (lineHeight < 1) lineHeight = ceil(font.pointSize * 1.2);
 
     NSInteger lineCount = 1;
@@ -676,11 +957,19 @@ static void _resolveFontHintingSPI(void) {
         }
         xPositions[i] = curX;
         CGFloat advance;
-        if (self.bitmapRenderer) {
-            uint8_t bdatAdv = [self.bitmapRenderer bdatAdvanceForCharacter:characters[i] ppem:ppem];
-            advance = (bdatAdv > 0) ? (CGFloat)bdatAdv : 6.0; // fallback
+        if (hasBdatViaCTFont) {
+            uint8_t bdatAdv = [ViewController bdatAdvanceForGlyphID:glyphs[i]
+                                                               ppem:ppem
+                                                          blocBytes:blocBytes blocLength:blocLen
+                                                          bdatBytes:bdatBytes bdatLength:bdatLen];
+            advance = (bdatAdv > 0) ? (CGFloat)bdatAdv : 6.0;
+        } else if (nfntAdvances) {
+            NSNumber *adv = [nfntAdvances objectForKey:@(characters[i])];
+            advance = adv ? adv.doubleValue : 6.0;
         } else {
-            advance = 6.0;
+            CGSize ctAdv;
+            CTFontGetAdvancesForGlyphs(ctFont, kCTFontOrientationHorizontal, &glyphs[i], &ctAdv, 1);
+            advance = round(ctAdv.width);
         }
         if (self.kernValue != 0.0) advance += self.kernValue;
         curX += advance;
@@ -693,7 +982,6 @@ static void _resolveFontHintingSPI(void) {
     *outTextWidth = textWidth;
     *outTextHeight = textHeight;
 
-    // Create bitmap context
     CGFloat backingScale = 1.0;
     if (self.retinaEnabled) {
         backingScale = self.view.window.backingScaleFactor;
@@ -708,6 +996,8 @@ static void _resolveFontHintingSPI(void) {
     CGColorSpaceRelease(colorSpace);
     if (!cgCtx) {
         free(characters); free(glyphs); free(xPositions);
+        if (blocData) CFRelease(blocData);
+        if (bdatTableData) CFRelease(bdatTableData);
         CFRelease(ctFont);
         return nil;
     }
@@ -735,7 +1025,7 @@ static void _resolveFontHintingSPI(void) {
     CGContextSetRGBFillColor(cgCtx, fgRGB.redComponent, fgRGB.greenComponent,
                              fgRGB.blueComponent, fgRGB.alphaComponent);
 
-    // Draw glyphs at bdat-computed positions
+    // Draw glyphs at bdat-computed positions using CTFontDrawGlyphs (outline fallback)
     CGContextSaveGState(cgCtx);
     CGContextTranslateCTM(cgCtx, 0, textHeight);
     CGContextScaleCTM(cgCtx, 1.0, -1.0);
@@ -758,6 +1048,8 @@ static void _resolveFontHintingSPI(void) {
     free(characters);
     free(glyphs);
     free(xPositions);
+    if (blocData) CFRelease(blocData);
+    if (bdatTableData) CFRelease(bdatTableData);
 
     CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
     CGContextRelease(cgCtx);
@@ -1104,24 +1396,51 @@ static void _resolveFontHintingSPI(void) {
     }
     [diag appendString:@"\n"];
 
-    // bdat advances (bitmap strike metrics — same on all OS versions)
-    // Lazy-init bitmap renderer from font URL
-    if (fontURL.path && (!self.bitmapRenderer || ![fontURL.path isEqualToString:self.bitmapRenderer.fontPath])) {
-        self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontURL.path];
+    // Bitmap advances: try bloc/bdat via CTFontCopyTable, then NFNT from .dfont
+    CFDataRef blocData = CTFontCopyTable(ctFont, 'bloc', 0);
+    if (!blocData) blocData = CTFontCopyTable(ctFont, 'EBLC', 0);
+    CFDataRef bdatTableData = CTFontCopyTable(ctFont, 'bdat', 0);
+    if (!bdatTableData) bdatTableData = CTFontCopyTable(ctFont, 'EBDT', 0);
+
+    NSDictionary *nfntAdvances = nil;
+    if (!blocData || !bdatTableData) {
+        // No bloc/bdat — try parsing .dfont NFNT resources
+        nfntAdvances = [ViewController nfntAdvancesFromFontPath:fontPath ppem:ppem];
     }
-    [diag appendString:@"bdat:   "];
-    if (self.bitmapRenderer) {
+
+    [diag appendString:@"bmp:    "];
+    if (blocData && bdatTableData) {
+        const uint8_t *blocBytes = CFDataGetBytePtr(blocData);
+        CFIndex blocLen = CFDataGetLength(blocData);
+        const uint8_t *bdatBytes = CFDataGetBytePtr(bdatTableData);
+        CFIndex bdatLen = CFDataGetLength(bdatTableData);
         for (NSInteger i = 0; i < maxChars; i++) {
-            uint8_t adv = [self.bitmapRenderer bdatAdvanceForCharacter:characters[i] ppem:ppem];
+            uint8_t adv = [ViewController bdatAdvanceForGlyphID:glyphs[i]
+                                                           ppem:ppem
+                                                      blocBytes:blocBytes blocLength:blocLen
+                                                      bdatBytes:bdatBytes bdatLength:bdatLen];
             if (adv > 0) {
                 [diag appendFormat:@"%d ", adv];
             } else {
                 [diag appendString:@"? "];
             }
         }
+        [diag appendString:@"(bdat)"];
+    } else if (nfntAdvances) {
+        for (NSInteger i = 0; i < maxChars; i++) {
+            NSNumber *adv = [nfntAdvances objectForKey:@(characters[i])];
+            if (adv) {
+                [diag appendFormat:@"%d ", adv.intValue];
+            } else {
+                [diag appendString:@"? "];
+            }
+        }
+        [diag appendString:@"(NFNT)"];
     } else {
         [diag appendString:@"(no bitmap data)"];
     }
+    if (blocData) CFRelease(blocData);
+    if (bdatTableData) CFRelease(bdatTableData);
     [diag appendString:@"\n"];
 
     // NSLayoutManager glyph X positions (with usesScreenFonts)

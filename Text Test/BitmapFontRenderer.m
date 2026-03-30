@@ -86,16 +86,77 @@ static int8_t readS8(const uint8_t *p) {
     self = [super init];
     if (!self) return nil;
 
-    _fontData = [NSData dataWithContentsOfFile:path];
-    if (!_fontData || _fontData.length < 12) return nil;
+    NSData *fileData = [NSData dataWithContentsOfFile:path];
+    if (!fileData || fileData.length < 12) return nil;
+
+    _fontPath = [path copy];
+
+    // Check if this is a raw TrueType/OpenType file or a .dfont (resource fork)
+    const uint8_t *fileBytes = (const uint8_t *)fileData.bytes;
+    uint32_t magic = readU32(fileBytes);
+    // 0x00010000 = TrueType, 'true' = Apple TrueType, 'OTTO' = OpenType CFF
+    if (magic == 0x00010000 || magic == 0x74727565 || magic == 0x4F54544F) {
+        _fontData = fileData;
+    } else {
+        // Try to extract sfnt resource from .dfont resource fork
+        _fontData = [self extractSfntFromDfont:fileData];
+        if (!_fontData) return nil;
+    }
 
     _bytes = (const uint8_t *)_fontData.bytes;
     _length = _fontData.length;
-    _fontPath = [path copy];
 
     if (![self parseFont]) return nil;
 
     return self;
+}
+
+/// Extract the sfnt TrueType resource data from a .dfont (data-fork resource file).
+/// Returns nil if the file is not a valid .dfont or has no sfnt resource.
+- (NSData *)extractSfntFromDfont:(NSData *)data {
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSUInteger length = data.length;
+    if (length < 16) return nil;
+
+    // Resource fork header: dataOffset(4), mapOffset(4), dataLength(4), mapLength(4)
+    uint32_t dataOffset = readU32(bytes);
+    uint32_t mapOffset = readU32(bytes + 4);
+
+    if (dataOffset > length || mapOffset > length || mapOffset + 30 > length) return nil;
+
+    // Resource map: typeListOffset at mapOffset+24
+    uint16_t typeListOffset = readU16(bytes + mapOffset + 24);
+    uint32_t typeListAbs = mapOffset + typeListOffset;
+    if (typeListAbs + 2 > length) return nil;
+
+    uint16_t numTypes = readU16(bytes + typeListAbs) + 1;
+
+    for (uint16_t t = 0; t < numTypes; t++) {
+        uint32_t typeEntryOff = typeListAbs + 2 + t * 8;
+        if (typeEntryOff + 8 > length) break;
+
+        uint32_t typeCode = readU32(bytes + typeEntryOff);
+        uint16_t refListOffset = readU16(bytes + typeEntryOff + 6);
+        uint32_t refListAbs = typeListAbs + refListOffset;
+
+        if (typeCode == 'sfnt' && refListAbs + 12 <= length) {
+            // Reference list entry: resID(2), nameOffset(2), attrs+dataOffset(4), handle(4)
+            // Data offset is 3 bytes at refListAbs+5
+            uint32_t resDataOff = ((uint32_t)bytes[refListAbs + 5] << 16) |
+                                  ((uint32_t)bytes[refListAbs + 6] << 8) |
+                                  (uint32_t)bytes[refListAbs + 7];
+            uint32_t resAbsOff = dataOffset + resDataOff;
+            if (resAbsOff + 4 > length) return nil;
+
+            uint32_t sfntLength = readU32(bytes + resAbsOff);
+            uint32_t sfntStart = resAbsOff + 4;
+            if (sfntStart + sfntLength > length) return nil;
+
+            return [NSData dataWithBytes:bytes + sfntStart length:sfntLength];
+        }
+    }
+
+    return nil;
 }
 
 #pragma mark - Font Parsing
