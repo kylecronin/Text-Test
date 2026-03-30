@@ -16,10 +16,16 @@
 @property (nonatomic, strong) NSStepper *fontSizeStepper;
 @property (nonatomic, strong) NSPopUpButton *variantPopup;
 @property (nonatomic, strong) NSButton *antialiasCheckbox;
+@property (nonatomic, strong) NSButton *smoothingCheckbox;
+@property (nonatomic, strong) NSButton *subpixelPosCheckbox;
+@property (nonatomic, strong) NSButton *subpixelQuantCheckbox;
 @property (nonatomic, strong) NSButton *retinaCheckbox;
+@property (nonatomic, strong) NSPopUpButton *ligaturesPopup;
 @property (nonatomic, strong) NSPopUpButton *scalePopup;
 @property (nonatomic, strong) NSColorWell *backgroundColorWell;
 @property (nonatomic, strong) NSColorWell *foregroundColorWell;
+@property (nonatomic, strong) NSTextField *kernField;
+@property (nonatomic, strong) NSStepper *kernStepper;
 
 // State
 @property (nonatomic, copy) NSString *displayText;
@@ -28,7 +34,12 @@
 @property (nonatomic, strong) NSColor *textForegroundColor;
 @property (nonatomic, assign) BOOL isEditing;
 @property (nonatomic, assign) BOOL antialiased;
+@property (nonatomic, assign) BOOL fontSmoothing;
+@property (nonatomic, assign) BOOL subpixelPositioning;
+@property (nonatomic, assign) BOOL subpixelQuantization;
 @property (nonatomic, assign) BOOL retinaEnabled;
+@property (nonatomic, assign) NSInteger ligatureLevel;
 @property (nonatomic, assign) CGFloat inspectorScale;
+@property (nonatomic, assign) CGFloat kernValue;
 
 @end

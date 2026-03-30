@@ -35,7 +35,11 @@
     self.textBackgroundColor = [NSColor whiteColor];
     self.textForegroundColor = [NSColor blackColor];
     self.antialiased = YES;
+    self.fontSmoothing = YES;
+    self.subpixelPositioning = YES;
+    self.subpixelQuantization = YES;
     self.retinaEnabled = YES;
+    self.ligatureLevel = 1;
     self.inspectorScale = 1.0;
     self.isEditing = NO;
 
@@ -69,7 +73,7 @@
     // Build controls first to know their height
     CGFloat rowHeight = 26;
     CGFloat spacing = 8;
-    CGFloat controlsHeight = 7 * rowHeight + 6 * spacing;
+    CGFloat controlsHeight = 10 * rowHeight + 9 * spacing;
 
     // --- Controls container (bottom, fixed height) ---
     NSView *controlsContainer = [[NSView alloc] initWithFrame:NSMakeRect(
@@ -111,8 +115,8 @@
     CGFloat spacing = 8;
     CGFloat labelWidth = 55;
 
-    // 7 rows with spacing between them
-    CGFloat totalHeight = 7 * rowHeight + 6 * spacing;
+    // 10 rows with spacing between them
+    CGFloat totalHeight = 10 * rowHeight + 9 * spacing;
     CGFloat y = totalHeight;
 
     // --- Edit Button (top) ---
@@ -177,6 +181,28 @@
     self.variantPopup.action = @selector(fontSettingChanged:);
     [container addSubview:self.variantPopup];
 
+    // --- Kern ---
+    y -= (rowHeight + spacing);
+    NSTextField *kernLabel = [self makeLabelWithString:@"Kern:"];
+    kernLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
+    [container addSubview:kernLabel];
+
+    self.kernField = [[NSTextField alloc] initWithFrame:NSMakeRect(labelWidth, y, 55, rowHeight)];
+    self.kernField.stringValue = @"0.0";
+    self.kernField.target = self;
+    self.kernField.action = @selector(kernChanged:);
+    [container addSubview:self.kernField];
+
+    self.kernStepper = [[NSStepper alloc] initWithFrame:NSMakeRect(labelWidth + 57, y, 19, rowHeight)];
+    self.kernStepper.minValue = -20.0;
+    self.kernStepper.maxValue = 50.0;
+    self.kernStepper.doubleValue = 0.0;
+    self.kernStepper.increment = 0.5;
+    self.kernStepper.valueWraps = NO;
+    self.kernStepper.target = self;
+    self.kernStepper.action = @selector(kernStepperChanged:);
+    [container addSubview:self.kernStepper];
+
     // --- Foreground + Background Colors (same row) ---
     y -= (rowHeight + spacing);
     NSTextField *fgLabel = [self makeLabelWithString:@"FG:"];
@@ -199,17 +225,49 @@
     self.backgroundColorWell.action = @selector(backgroundColorChanged:);
     [container addSubview:self.backgroundColorWell];
 
-    // --- Antialiasing + Retina (same row) ---
+    // --- Antialiasing + Smoothing (same row) ---
     y -= (rowHeight + spacing);
     self.antialiasCheckbox = [self makeCheckboxWithTitle:@"Antialiasing" action:@selector(renderOptionChanged:)];
     self.antialiasCheckbox.frame = NSMakeRect(0, y, 120, rowHeight);
     self.antialiasCheckbox.state = NSOnState;
     [container addSubview:self.antialiasCheckbox];
 
+    self.smoothingCheckbox = [self makeCheckboxWithTitle:@"Smoothing" action:@selector(renderOptionChanged:)];
+    self.smoothingCheckbox.frame = NSMakeRect(125, y, 100, rowHeight);
+    self.smoothingCheckbox.state = NSOnState;
+    [container addSubview:self.smoothingCheckbox];
+
+    // --- Subpixel Positioning + Quantization (same row) ---
+    y -= (rowHeight + spacing);
+    self.subpixelPosCheckbox = [self makeCheckboxWithTitle:@"Subpixel Pos" action:@selector(renderOptionChanged:)];
+    self.subpixelPosCheckbox.frame = NSMakeRect(0, y, 120, rowHeight);
+    self.subpixelPosCheckbox.state = NSOnState;
+    [container addSubview:self.subpixelPosCheckbox];
+
+    self.subpixelQuantCheckbox = [self makeCheckboxWithTitle:@"Sub Quant" action:@selector(renderOptionChanged:)];
+    self.subpixelQuantCheckbox.frame = NSMakeRect(125, y, 100, rowHeight);
+    self.subpixelQuantCheckbox.state = NSOnState;
+    [container addSubview:self.subpixelQuantCheckbox];
+
+    // --- Retina + Ligatures (same row) ---
+    y -= (rowHeight + spacing);
     self.retinaCheckbox = [self makeCheckboxWithTitle:@"Retina" action:@selector(renderOptionChanged:)];
-    self.retinaCheckbox.frame = NSMakeRect(125, y, 100, rowHeight);
+    self.retinaCheckbox.frame = NSMakeRect(0, y, 80, rowHeight);
     self.retinaCheckbox.state = NSOnState;
     [container addSubview:self.retinaCheckbox];
+
+    NSTextField *ligLabel = [self makeLabelWithString:@"Lig:"];
+    ligLabel.frame = NSMakeRect(90, y, 28, rowHeight);
+    [container addSubview:ligLabel];
+
+    self.ligaturesPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(118, y, 110, rowHeight) pullsDown:NO];
+    [self.ligaturesPopup addItemWithTitle:@"None"];
+    [self.ligaturesPopup addItemWithTitle:@"Default"];
+    [self.ligaturesPopup addItemWithTitle:@"All"];
+    [self.ligaturesPopup selectItemAtIndex:1];
+    self.ligaturesPopup.target = self;
+    self.ligaturesPopup.action = @selector(ligaturesChanged:);
+    [container addSubview:self.ligaturesPopup];
 
     // --- Inspector Scale ---
     y -= (rowHeight + spacing);
@@ -275,10 +333,14 @@
     CTParagraphStyleSetting settings[] = {};
     CTParagraphStyleRef paragraphStyle = CTParagraphStyleCreate(settings, 0);
 
+    NSNumber *kernNumber = @(self.kernValue);
+    NSNumber *ligatureNumber = @(self.ligatureLevel);
     NSDictionary *attrs = @{
         (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
         (__bridge id)kCTForegroundColorAttributeName: (__bridge id)self.textForegroundColor.CGColor,
-        (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle
+        (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
+        (__bridge id)kCTKernAttributeName: kernNumber,
+        (__bridge id)kCTLigatureAttributeName: ligatureNumber
     };
 
     CFAttributedStringRef attrStr = CFAttributedStringCreate(NULL,
@@ -327,9 +389,13 @@
     CGContextTranslateCTM(cgCtx, 0, textHeight);
     CGContextScaleCTM(cgCtx, 1.0, -1.0);
 
-    // Configure antialiasing
+    // Configure text rendering options
     CGContextSetShouldAntialias(cgCtx, self.antialiased);
-    CGContextSetShouldSmoothFonts(cgCtx, self.antialiased);
+    CGContextSetShouldSmoothFonts(cgCtx, self.fontSmoothing);
+    CGContextSetAllowsFontSmoothing(cgCtx, self.fontSmoothing);
+    CGContextSetShouldSubpixelPositionFonts(cgCtx, self.subpixelPositioning);
+    CGContextSetAllowsFontSubpixelPositioning(cgCtx, self.subpixelPositioning);
+    CGContextSetShouldSubpixelQuantizeFonts(cgCtx, self.subpixelQuantization);
 
     // Fill background
     NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
@@ -430,6 +496,9 @@
 
 - (void)renderOptionChanged:(id)sender {
     self.antialiased = (self.antialiasCheckbox.state == NSOnState);
+    self.fontSmoothing = (self.smoothingCheckbox.state == NSOnState);
+    self.subpixelPositioning = (self.subpixelPosCheckbox.state == NSOnState);
+    self.subpixelQuantization = (self.subpixelQuantCheckbox.state == NSOnState);
     self.retinaEnabled = (self.retinaCheckbox.state == NSOnState);
     [self renderText];
     [self saveSettings];
@@ -439,6 +508,26 @@
     NSString *title = self.scalePopup.titleOfSelectedItem;
     NSInteger percent = [[title stringByReplacingOccurrencesOfString:@"%" withString:@""] integerValue];
     self.inspectorScale = percent / 100.0;
+    [self renderText];
+    [self saveSettings];
+}
+
+- (void)ligaturesChanged:(id)sender {
+    self.ligatureLevel = self.ligaturesPopup.indexOfSelectedItem;
+    [self renderText];
+    [self saveSettings];
+}
+
+- (void)kernChanged:(id)sender {
+    self.kernValue = self.kernField.doubleValue;
+    self.kernStepper.doubleValue = self.kernValue;
+    [self renderText];
+    [self saveSettings];
+}
+
+- (void)kernStepperChanged:(id)sender {
+    self.kernValue = self.kernStepper.doubleValue;
+    self.kernField.stringValue = [NSString stringWithFormat:@"%.1f", self.kernValue];
     [self renderText];
     [self saveSettings];
 }
@@ -482,8 +571,13 @@
     [defaults setInteger:self.fontSizeStepper.integerValue forKey:@"fontSize"];
     [defaults setObject:self.variantPopup.titleOfSelectedItem forKey:@"fontVariant"];
     [defaults setBool:self.antialiased forKey:@"antialiased"];
+    [defaults setBool:self.fontSmoothing forKey:@"fontSmoothing"];
+    [defaults setBool:self.subpixelPositioning forKey:@"subpixelPositioning"];
+    [defaults setBool:self.subpixelQuantization forKey:@"subpixelQuantization"];
     [defaults setBool:self.retinaEnabled forKey:@"retinaEnabled"];
+    [defaults setInteger:self.ligatureLevel forKey:@"ligatureLevel"];
     [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
+    [defaults setDouble:self.kernValue forKey:@"kernValue"];
 
     NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
     [defaults setObject:bgData forKey:@"backgroundColor"];
@@ -519,15 +613,41 @@
         self.antialiasCheckbox.state = self.antialiased ? NSOnState : NSOffState;
     }
 
+    if ([defaults objectForKey:@"fontSmoothing"]) {
+        self.fontSmoothing = [defaults boolForKey:@"fontSmoothing"];
+        self.smoothingCheckbox.state = self.fontSmoothing ? NSOnState : NSOffState;
+    }
+
+    if ([defaults objectForKey:@"subpixelPositioning"]) {
+        self.subpixelPositioning = [defaults boolForKey:@"subpixelPositioning"];
+        self.subpixelPosCheckbox.state = self.subpixelPositioning ? NSOnState : NSOffState;
+    }
+
+    if ([defaults objectForKey:@"subpixelQuantization"]) {
+        self.subpixelQuantization = [defaults boolForKey:@"subpixelQuantization"];
+        self.subpixelQuantCheckbox.state = self.subpixelQuantization ? NSOnState : NSOffState;
+    }
+
     if ([defaults objectForKey:@"retinaEnabled"]) {
         self.retinaEnabled = [defaults boolForKey:@"retinaEnabled"];
         self.retinaCheckbox.state = self.retinaEnabled ? NSOnState : NSOffState;
+    }
+
+    if ([defaults objectForKey:@"ligatureLevel"]) {
+        self.ligatureLevel = [defaults integerForKey:@"ligatureLevel"];
+        [self.ligaturesPopup selectItemAtIndex:self.ligatureLevel];
     }
 
     if ([defaults objectForKey:@"inspectorScale"]) {
         self.inspectorScale = [defaults doubleForKey:@"inspectorScale"];
         NSString *scaleTitle = [NSString stringWithFormat:@"%d%%", (int)(self.inspectorScale * 100)];
         [self.scalePopup selectItemWithTitle:scaleTitle];
+    }
+
+    if ([defaults objectForKey:@"kernValue"]) {
+        self.kernValue = [defaults doubleForKey:@"kernValue"];
+        self.kernField.stringValue = [NSString stringWithFormat:@"%.1f", self.kernValue];
+        self.kernStepper.doubleValue = self.kernValue;
     }
 
     NSData *bgData = [defaults objectForKey:@"backgroundColor"];
