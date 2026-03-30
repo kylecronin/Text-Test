@@ -3,14 +3,31 @@
 
 @implementation ViewController
 
+#pragma mark - Helpers
+
+- (NSTextField *)makeLabelWithString:(NSString *)string {
+    NSTextField *label = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    [label setStringValue:string];
+    [label setBezeled:NO];
+    [label setDrawsBackground:NO];
+    [label setEditable:NO];
+    [label setSelectable:NO];
+    return label;
+}
+
+- (NSButton *)makeCheckboxWithTitle:(NSString *)title action:(SEL)action {
+    NSButton *button = [[NSButton alloc] initWithFrame:NSZeroRect];
+    [button setTitle:title];
+    [button setButtonType:NSSwitchButton];
+    [button setTarget:self];
+    [button setAction:action];
+    return button;
+}
+
 #pragma mark - View Lifecycle
 
 - (void)loadView {
     self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 450)];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
 
     // Default state
     self.displayText = @"The quick brown fox jumps over the lazy dog.";
@@ -24,20 +41,46 @@
     [self buildUI];
     [self loadSettings];
     [self updateFont];
+
+    // Listen for resize instead of viewDidLayout (which requires 10.10)
+    self.scrollView.postsFrameChangedNotifications = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(scrollViewResized:)
+                                                 name:NSViewFrameDidChangeNotification
+                                               object:self.scrollView];
+
     [self renderText];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 #pragma mark - UI Construction
 
 - (void)buildUI {
+    CGFloat margin = 12;
+    CGFloat controlsSpacing = 12;
+    NSRect viewBounds = self.view.bounds;
+    CGFloat viewWidth = viewBounds.size.width;
+    CGFloat viewHeight = viewBounds.size.height;
+
+    // Build controls first to know their height
+    CGFloat rowHeight = 26;
+    CGFloat spacing = 8;
+    CGFloat controlsHeight = 7 * rowHeight + 6 * spacing;
+
     // --- Controls container (bottom, fixed height) ---
-    NSView *controlsContainer = [[NSView alloc] init];
-    controlsContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *controlsContainer = [[NSView alloc] initWithFrame:NSMakeRect(
+        margin, margin, viewWidth - margin * 2, controlsHeight)];
+    controlsContainer.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [self.view addSubview:controlsContainer];
 
     // --- Scroll view (top, fills remaining space) ---
-    self.scrollView = [[NSScrollView alloc] init];
-    self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    CGFloat scrollY = margin + controlsHeight + controlsSpacing;
+    self.scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(
+        margin, scrollY, viewWidth - margin * 2, viewHeight - scrollY - margin)];
+    self.scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.scrollView.hasVerticalScroller = YES;
     self.scrollView.hasHorizontalScroller = YES;
     self.scrollView.autohidesScrollers = YES;
@@ -59,19 +102,6 @@
 
     self.scrollView.documentView = self.renderView;
 
-    // Layout: scroll view on top, controls on bottom
-    CGFloat margin = 12;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:margin],
-        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:margin],
-        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-margin],
-
-        [controlsContainer.topAnchor constraintEqualToAnchor:self.scrollView.bottomAnchor constant:margin],
-        [controlsContainer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:margin],
-        [controlsContainer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-margin],
-        [controlsContainer.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-margin],
-    ]];
-
     [self buildControlsInContainer:controlsContainer];
 }
 
@@ -86,15 +116,18 @@
 
     // --- Edit Button (top) ---
     y -= rowHeight;
-    self.editButton = [NSButton buttonWithTitle:@"Edit Text" target:self action:@selector(toggleEditing:)];
-    [self.editButton setButtonType:NSButtonTypeToggle];
-    self.editButton.alternateTitle = @"Done Editing";
-    self.editButton.frame = NSMakeRect(0, y, 280, rowHeight);
+    self.editButton = [[NSButton alloc] initWithFrame:NSMakeRect(0, y, 280, rowHeight)];
+    [self.editButton setTitle:@"Edit Text"];
+    [self.editButton setAlternateTitle:@"Done Editing"];
+    [self.editButton setButtonType:NSPushOnPushOffButton];
+    [self.editButton setBezelStyle:NSRoundedBezelStyle];
+    [self.editButton setTarget:self];
+    [self.editButton setAction:@selector(toggleEditing:)];
     [container addSubview:self.editButton];
 
     // --- Font Family ---
     y -= (rowHeight + spacing);
-    NSTextField *fontLabel = [NSTextField labelWithString:@"Font:"];
+    NSTextField *fontLabel = [self makeLabelWithString:@"Font:"];
     fontLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
     [container addSubview:fontLabel];
 
@@ -114,7 +147,7 @@
 
     // --- Size + Variant (same row) ---
     y -= (rowHeight + spacing);
-    NSTextField *sizeLabel = [NSTextField labelWithString:@"Size:"];
+    NSTextField *sizeLabel = [self makeLabelWithString:@"Size:"];
     sizeLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
     [container addSubview:sizeLabel];
 
@@ -145,7 +178,7 @@
 
     // --- Foreground + Background Colors (same row) ---
     y -= (rowHeight + spacing);
-    NSTextField *fgLabel = [NSTextField labelWithString:@"FG:"];
+    NSTextField *fgLabel = [self makeLabelWithString:@"FG:"];
     fgLabel.frame = NSMakeRect(0, y, 25, rowHeight);
     [container addSubview:fgLabel];
 
@@ -155,7 +188,7 @@
     self.foregroundColorWell.action = @selector(foregroundColorChanged:);
     [container addSubview:self.foregroundColorWell];
 
-    NSTextField *bgLabel = [NSTextField labelWithString:@"BG:"];
+    NSTextField *bgLabel = [self makeLabelWithString:@"BG:"];
     bgLabel.frame = NSMakeRect(80, y, 25, rowHeight);
     [container addSubview:bgLabel];
 
@@ -167,19 +200,19 @@
 
     // --- Antialiasing + Retina (same row) ---
     y -= (rowHeight + spacing);
-    self.antialiasCheckbox = [NSButton checkboxWithTitle:@"Antialiasing" target:self action:@selector(renderOptionChanged:)];
+    self.antialiasCheckbox = [self makeCheckboxWithTitle:@"Antialiasing" action:@selector(renderOptionChanged:)];
     self.antialiasCheckbox.frame = NSMakeRect(0, y, 120, rowHeight);
-    self.antialiasCheckbox.state = NSControlStateValueOn;
+    self.antialiasCheckbox.state = NSOnState;
     [container addSubview:self.antialiasCheckbox];
 
-    self.retinaCheckbox = [NSButton checkboxWithTitle:@"Retina" target:self action:@selector(renderOptionChanged:)];
+    self.retinaCheckbox = [self makeCheckboxWithTitle:@"Retina" action:@selector(renderOptionChanged:)];
     self.retinaCheckbox.frame = NSMakeRect(125, y, 100, rowHeight);
-    self.retinaCheckbox.state = NSControlStateValueOn;
+    self.retinaCheckbox.state = NSOnState;
     [container addSubview:self.retinaCheckbox];
 
     // --- Inspector Scale ---
     y -= (rowHeight + spacing);
-    NSTextField *scaleLabel = [NSTextField labelWithString:@"Scale:"];
+    NSTextField *scaleLabel = [self makeLabelWithString:@"Scale:"];
     scaleLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
     [container addSubview:scaleLabel];
 
@@ -194,10 +227,6 @@
     self.scalePopup.target = self;
     self.scalePopup.action = @selector(scaleChanged:);
     [container addSubview:self.scalePopup];
-
-    // Set fixed height for controls container
-    NSLayoutConstraint *heightConstraint = [container.heightAnchor constraintEqualToConstant:totalHeight];
-    heightConstraint.active = YES;
 }
 
 #pragma mark - Font Management
@@ -269,20 +298,27 @@
     NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
     NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
 
-    // Create a CGBitmapContext at the exact pixel resolution we want
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight,
-        8, 0, colorSpace, kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(colorSpace);
+    // Create bitmap rep at exact pixel resolution (controls retina vs 1x)
+    NSBitmapImageRep *bitmapRep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL
+                      pixelsWide:pixelWidth
+                      pixelsHigh:pixelHeight
+                   bitsPerSample:8
+                 samplesPerPixel:4
+                        hasAlpha:YES
+                        isPlanar:NO
+                  colorSpaceName:NSCalibratedRGBColorSpace
+                     bytesPerRow:0
+                    bitsPerPixel:0];
+    bitmapRep.size = NSMakeSize(textWidth, textHeight);
 
-    // Flip Y and apply backing scale so drawing uses points with origin at top-left
-    CGContextTranslateCTM(cgCtx, 0, pixelHeight);
-    CGContextScaleCTM(cgCtx, backingScale, -backingScale);
+    // Use lockFocusFlipped:YES which is the only reliable way to get
+    // NSLayoutManager to render glyphs correctly in a flipped context
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(textWidth, textHeight)];
+    [image addRepresentation:bitmapRep];
+    [image lockFocusFlipped:YES];
 
-    // Wrap in a flipped NSGraphicsContext so NSLayoutManager renders glyphs correctly
-    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithCGContext:cgCtx flipped:YES];
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:ctx];
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     [ctx setShouldAntialias:self.antialiased];
 
     // Fill background
@@ -295,13 +331,7 @@
     [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:textOrigin];
     [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:textOrigin];
 
-    [NSGraphicsContext restoreGraphicsState];
-
-    // Create image from the bitmap context
-    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
-    CGContextRelease(cgCtx);
-    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
-    CGImageRelease(cgImage);
+    [image unlockFocus];
 
     // Update render view — ensure it fills the entire scroll view content area
     CGFloat scaledWidth = textWidth * self.inspectorScale;
@@ -320,7 +350,7 @@
 #pragma mark - Actions
 
 - (void)toggleEditing:(id)sender {
-    self.isEditing = (self.editButton.state == NSControlStateValueOn);
+    self.isEditing = (self.editButton.state == NSOnState);
 
     if (self.isEditing) {
         // Switch to editable text view, preserving colors
@@ -363,8 +393,8 @@
 }
 
 - (void)renderOptionChanged:(id)sender {
-    self.antialiased = (self.antialiasCheckbox.state == NSControlStateValueOn);
-    self.retinaEnabled = (self.retinaCheckbox.state == NSControlStateValueOn);
+    self.antialiased = (self.antialiasCheckbox.state == NSOnState);
+    self.retinaEnabled = (self.retinaCheckbox.state == NSOnState);
     [self renderText];
     [self saveSettings];
 }
@@ -398,10 +428,9 @@
     [self saveSettings];
 }
 
-#pragma mark - Layout
+#pragma mark - Resize
 
-- (void)viewDidLayout {
-    [super viewDidLayout];
+- (void)scrollViewResized:(NSNotification *)notification {
     if (!self.isEditing) {
         [self renderText];
     }
@@ -451,12 +480,12 @@
 
     if ([defaults objectForKey:@"antialiased"]) {
         self.antialiased = [defaults boolForKey:@"antialiased"];
-        self.antialiasCheckbox.state = self.antialiased ? NSControlStateValueOn : NSControlStateValueOff;
+        self.antialiasCheckbox.state = self.antialiased ? NSOnState : NSOffState;
     }
 
     if ([defaults objectForKey:@"retinaEnabled"]) {
         self.retinaEnabled = [defaults boolForKey:@"retinaEnabled"];
-        self.retinaCheckbox.state = self.retinaEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+        self.retinaCheckbox.state = self.retinaEnabled ? NSOnState : NSOffState;
     }
 
     if ([defaults objectForKey:@"inspectorScale"]) {
