@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		272F7D092F7A06DF00270DEF /* TextRenderView.m in Sources */ = {isa = PBXBuildFile; fileRef = 272F7D082F7A06DF00270DEF /* TextRenderView.m */; };
 		27CB9E872F79ED970078478C /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 27CB9E862F79ED970078478C /* AppDelegate.m */; };
 		27CB9E892F79ED980078478C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 27CB9E882F79ED980078478C /* Assets.xcassets */; };
 		27CB9E8F2F79ED980078478C /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 27CB9E8E2F79ED980078478C /* main.m */; };
@@ -14,6 +15,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		272F7D072F7A06DE00270DEF /* TextRenderView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TextRenderView.h; sourceTree = "<group>"; };
+		272F7D082F7A06DF00270DEF /* TextRenderView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TextRenderView.m; sourceTree = "<group>"; };
 		27CB9E822F79ED970078478C /* Text Test.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Text Test.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		27CB9E852F79ED970078478C /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		27CB9E862F79ED970078478C /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
@@ -63,6 +66,8 @@
 				27CB9E902F79ED980078478C /* Text_Test.entitlements */,
 				27E7C9622F79F03900FE24A5 /* ViewController.h */,
 				27E7C9632F79F03A00FE24A5 /* ViewController.m */,
+				272F7D072F7A06DE00270DEF /* TextRenderView.h */,
+				272F7D082F7A06DF00270DEF /* TextRenderView.m */,
 			);
 			path = "Text Test";
 			sourceTree = "<group>";
@@ -138,6 +143,7 @@
 				27E7C9642F79F03A00FE24A5 /* ViewController.m in Sources */,
 				27CB9E8F2F79ED980078478C /* main.m in Sources */,
 				27CB9E872F79ED970078478C /* AppDelegate.m in Sources */,
+				272F7D092F7A06DF00270DEF /* TextRenderView.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

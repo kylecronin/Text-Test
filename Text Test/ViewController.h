@@ -1,13 +1,34 @@
-//
-//  ViewController.h
-//  Text Test
-//
-//  Created by Kyle Cronin on 3/29/26.
-//  Copyright © 2026 Kyle Cronin. All rights reserved.
-//
-
 #import <Cocoa/Cocoa.h>
 
+@class TextRenderView;
+
 @interface ViewController : NSViewController
+
+// Text display
+@property (nonatomic, strong) NSScrollView *scrollView;
+@property (nonatomic, strong) TextRenderView *renderView;
+@property (nonatomic, strong) NSTextView *textView;
+
+// Controls
+@property (nonatomic, strong) NSButton *editButton;
+@property (nonatomic, strong) NSPopUpButton *fontFamilyPopup;
+@property (nonatomic, strong) NSTextField *fontSizeField;
+@property (nonatomic, strong) NSStepper *fontSizeStepper;
+@property (nonatomic, strong) NSPopUpButton *variantPopup;
+@property (nonatomic, strong) NSButton *antialiasCheckbox;
+@property (nonatomic, strong) NSButton *retinaCheckbox;
+@property (nonatomic, strong) NSPopUpButton *scalePopup;
+@property (nonatomic, strong) NSColorWell *backgroundColorWell;
+@property (nonatomic, strong) NSColorWell *foregroundColorWell;
+
+// State
+@property (nonatomic, copy) NSString *displayText;
+@property (nonatomic, strong) NSFont *currentFont;
+@property (nonatomic, strong) NSColor *textBackgroundColor;
+@property (nonatomic, strong) NSColor *textForegroundColor;
+@property (nonatomic, assign) BOOL isEditing;
+@property (nonatomic, assign) BOOL antialiased;
+@property (nonatomic, assign) BOOL retinaEnabled;
+@property (nonatomic, assign) CGFloat inspectorScale;
 
 @end
