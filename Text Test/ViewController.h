@@ -24,6 +24,7 @@
 @property (nonatomic, strong) NSButton *retinaCheckbox;
 @property (nonatomic, strong) NSPopUpButton *ligaturesPopup;
 @property (nonatomic, strong) NSButton *bitmapStrikesCheckbox;
+@property (nonatomic, strong) NSButton *integerWidthsCheckbox;
 @property (nonatomic, strong) NSPopUpButton *scalePopup;
 @property (nonatomic, strong) NSColorWell *backgroundColorWell;
 @property (nonatomic, strong) NSColorWell *foregroundColorWell;
@@ -46,6 +47,7 @@
 @property (nonatomic, assign) CGFloat inspectorScale;
 @property (nonatomic, assign) CGFloat kernValue;
 @property (nonatomic, assign) BOOL useBitmapStrikes;
+@property (nonatomic, assign) BOOL useIntegerWidths;
 @property (nonatomic, strong) BitmapFontRenderer *bitmapRenderer;
 
 @end

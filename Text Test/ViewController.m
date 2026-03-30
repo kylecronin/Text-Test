@@ -286,12 +286,17 @@ static void _resolveFontHintingSPI(void) {
     self.ligaturesPopup.action = @selector(ligaturesChanged:);
     [container addSubview:self.ligaturesPopup];
 
-    // --- Bitmap Strikes ---
+    // --- Bitmap Strikes + Integer Widths ---
     y -= (rowHeight + spacing);
     self.bitmapStrikesCheckbox = [self makeCheckboxWithTitle:@"Bitmap Strikes" action:@selector(renderOptionChanged:)];
-    self.bitmapStrikesCheckbox.frame = NSMakeRect(0, y, 280, rowHeight);
+    self.bitmapStrikesCheckbox.frame = NSMakeRect(0, y, 130, rowHeight);
     self.bitmapStrikesCheckbox.state = NSOffState;
     [container addSubview:self.bitmapStrikesCheckbox];
+
+    self.integerWidthsCheckbox = [self makeCheckboxWithTitle:@"Int Widths" action:@selector(renderOptionChanged:)];
+    self.integerWidthsCheckbox.frame = NSMakeRect(130, y, 110, rowHeight);
+    self.integerWidthsCheckbox.state = NSOffState;
+    [container addSubview:self.integerWidthsCheckbox];
 
     // --- Inspector Scale ---
     y -= (rowHeight + spacing);
@@ -489,18 +494,77 @@ static void _resolveFontHintingSPI(void) {
     CGColorRef ctFgColor = CGColorCreate(ctFgCS, ctFgComps);
     CGColorSpaceRelease(ctFgCS);
 
-    NSNumber *kernNumber = @(self.kernValue);
     NSNumber *ligatureNumber = @(self.ligatureLevel);
-    NSDictionary *attrs = @{
-        (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
-        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
-        (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
-        (__bridge id)kCTKernAttributeName: kernNumber,
-        (__bridge id)kCTLigatureAttributeName: ligatureNumber
-    };
 
-    CFAttributedStringRef attrStr = CFAttributedStringCreate(NULL,
-        (__bridge CFStringRef)self.displayText, (__bridge CFDictionaryRef)attrs);
+    CFAttributedStringRef attrStr;
+
+    if (self.useIntegerWidths) {
+        // Use hdmx integer advances via per-character kern adjustments.
+        // CoreText uses fractional hmtx advances; hdmx has hand-tuned integer pixel
+        // widths that match the classic Mac OS rendering.
+        // For each glyph: kern = hdmxAdvance - coreTextAdvance + userKern
+        // This makes the effective advance = hdmxAdvance + userKern.
+
+        // Ensure bitmap renderer is initialized for hdmx access
+        if (!self.bitmapRenderer) {
+            NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
+            NSString *fontPath = fontURL.path;
+            if (fontPath) {
+                self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
+            }
+        }
+
+        NSInteger ppem = (NSInteger)round(self.currentFont.pointSize);
+
+        BOOL hasHdmx = self.bitmapRenderer && [self.bitmapRenderer hasHdmxForPPEM:ppem];
+
+        // Base attributes without kern (kern will be per-character)
+        NSDictionary *baseAttrs = @{
+            (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
+            (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
+            (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
+            (__bridge id)kCTLigatureAttributeName: ligatureNumber
+        };
+
+        NSMutableAttributedString *mutableStr = [[NSMutableAttributedString alloc]
+            initWithString:self.displayText attributes:baseAttrs];
+
+        NSUInteger len = self.displayText.length;
+        for (NSUInteger i = 0; i < len; i++) {
+            UniChar ch = [self.displayText characterAtIndex:i];
+            CGGlyph glyph;
+            CGFloat kernAdj = self.kernValue;
+
+            if (hasHdmx && CTFontGetGlyphsForCharacters(ctFont, &ch, &glyph, 1)) {
+                CGSize ctAdvance;
+                CTFontGetAdvancesForGlyphs(ctFont, kCTFontDefaultOrientation,
+                                           &glyph, &ctAdvance, 1);
+                uint8_t hdmxAdv = [self.bitmapRenderer hdmxAdvanceForGlyphID:glyph ppem:ppem];
+                if (hdmxAdv > 0) {
+                    kernAdj = (CGFloat)hdmxAdv - ctAdvance.width + self.kernValue;
+                }
+            }
+
+            [mutableStr addAttribute:(__bridge id)kCTKernAttributeName
+                               value:@(kernAdj)
+                               range:NSMakeRange(i, 1)];
+        }
+
+        attrStr = CFAttributedStringCreateCopy(NULL, (__bridge CFAttributedStringRef)mutableStr);
+    } else {
+        NSNumber *kernNumber = @(self.kernValue);
+        NSDictionary *attrs = @{
+            (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
+            (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
+            (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
+            (__bridge id)kCTKernAttributeName: kernNumber,
+            (__bridge id)kCTLigatureAttributeName: ligatureNumber
+        };
+
+        attrStr = CFAttributedStringCreate(NULL,
+            (__bridge CFStringRef)self.displayText, (__bridge CFDictionaryRef)attrs);
+    }
+
     CGColorRelease(ctFgColor);
 
     CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(attrStr);
@@ -637,6 +701,7 @@ static void _resolveFontHintingSPI(void) {
     self.subpixelQuantization = (self.subpixelQuantCheckbox.state == NSOnState);
     self.retinaEnabled = (self.retinaCheckbox.state == NSOnState);
     self.useBitmapStrikes = (self.bitmapStrikesCheckbox.state == NSOnState);
+    self.useIntegerWidths = (self.integerWidthsCheckbox.state == NSOnState);
     [self renderText];
     [self saveSettings];
 }
@@ -717,6 +782,7 @@ static void _resolveFontHintingSPI(void) {
     [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
     [defaults setDouble:self.kernValue forKey:@"kernValue"];
     [defaults setBool:self.useBitmapStrikes forKey:@"useBitmapStrikes"];
+    [defaults setBool:self.useIntegerWidths forKey:@"useIntegerWidths"];
 
     NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
     [defaults setObject:bgData forKey:@"backgroundColor"];
@@ -797,6 +863,11 @@ static void _resolveFontHintingSPI(void) {
     if ([defaults objectForKey:@"useBitmapStrikes"]) {
         self.useBitmapStrikes = [defaults boolForKey:@"useBitmapStrikes"];
         self.bitmapStrikesCheckbox.state = self.useBitmapStrikes ? NSOnState : NSOffState;
+    }
+
+    if ([defaults objectForKey:@"useIntegerWidths"]) {
+        self.useIntegerWidths = [defaults boolForKey:@"useIntegerWidths"];
+        self.integerWidthsCheckbox.state = self.useIntegerWidths ? NSOnState : NSOffState;
     }
 
     NSData *bgData = [defaults objectForKey:@"backgroundColor"];

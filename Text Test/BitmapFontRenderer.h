@@ -36,4 +36,11 @@
 /// Returns 0 if no strikes are available.
 - (NSInteger)nearestPPEM:(NSInteger)requestedPPEM;
 
+/// Get the hdmx integer advance width for a glyph ID at a given ppem.
+/// Returns 0 if no hdmx data is available for this glyph/ppem.
+- (uint8_t)hdmxAdvanceForGlyphID:(uint16_t)glyphID ppem:(NSInteger)ppem;
+
+/// Check whether hdmx data exists for the given ppem.
+- (BOOL)hasHdmxForPPEM:(NSInteger)ppem;
+
 @end

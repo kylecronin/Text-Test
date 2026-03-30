@@ -369,6 +369,17 @@ static int8_t readS8(const uint8_t *p) {
     return sizes;
 }
 
+- (uint8_t)hdmxAdvanceForGlyphID:(uint16_t)glyphID ppem:(NSInteger)ppem {
+    return [self hdmxAdvanceForGlyph:(uint32_t)glyphID ppem:ppem];
+}
+
+- (BOOL)hasHdmxForPPEM:(NSInteger)ppem {
+    for (NSInteger i = 0; i < _hdmxRecordCount; i++) {
+        if (_hdmxRecords[i].ppem == ppem) return YES;
+    }
+    return NO;
+}
+
 - (NSInteger)nearestPPEM:(NSInteger)requestedPPEM {
     if (_strikeCount == 0) return 0;
 
