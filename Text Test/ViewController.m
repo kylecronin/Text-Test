@@ -481,11 +481,19 @@ static void _resolveFontHintingSPI(void) {
     CTParagraphStyleSetting settings[] = {};
     CTParagraphStyleRef paragraphStyle = CTParagraphStyleCreate(settings, 0);
 
+    // Create foreground CGColor manually (NSColor.CGColor requires 10.8+)
+    NSColor *ctFgRGB = [self.textForegroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGFloat ctFgComps[] = { ctFgRGB.redComponent, ctFgRGB.greenComponent,
+                            ctFgRGB.blueComponent, ctFgRGB.alphaComponent };
+    CGColorSpaceRef ctFgCS = CGColorSpaceCreateDeviceRGB();
+    CGColorRef ctFgColor = CGColorCreate(ctFgCS, ctFgComps);
+    CGColorSpaceRelease(ctFgCS);
+
     NSNumber *kernNumber = @(self.kernValue);
     NSNumber *ligatureNumber = @(self.ligatureLevel);
     NSDictionary *attrs = @{
         (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
-        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)self.textForegroundColor.CGColor,
+        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
         (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
         (__bridge id)kCTKernAttributeName: kernNumber,
         (__bridge id)kCTLigatureAttributeName: ligatureNumber
@@ -493,6 +501,7 @@ static void _resolveFontHintingSPI(void) {
 
     CFAttributedStringRef attrStr = CFAttributedStringCreate(NULL,
         (__bridge CFStringRef)self.displayText, (__bridge CFDictionaryRef)attrs);
+    CGColorRelease(ctFgColor);
 
     CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(attrStr);
 
