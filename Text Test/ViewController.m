@@ -1,6 +1,17 @@
 #import "ViewController.h"
 #import "TextRenderView.h"
+#import "BitmapFontRenderer.h"
 #import <CoreText/CoreText.h>
+#import <dlfcn.h>
+
+// Private CG SPI for font hinting control — not in public headers
+typedef void (*CGContextSetAllowsFontHintingFunc)(CGContextRef, bool);
+static CGContextSetAllowsFontHintingFunc _setAllowsFontHinting;
+
+__attribute__((constructor))
+static void _resolveFontHintingSPI(void) {
+    _setAllowsFontHinting = dlsym(RTLD_DEFAULT, "CGContextSetAllowsFontHinting");
+}
 
 @implementation ViewController
 
@@ -36,6 +47,7 @@
     self.textForegroundColor = [NSColor blackColor];
     self.antialiased = YES;
     self.fontSmoothing = YES;
+    self.hinting = YES;
     self.subpixelPositioning = YES;
     self.subpixelQuantization = YES;
     self.retinaEnabled = YES;
@@ -73,7 +85,7 @@
     // Build controls first to know their height
     CGFloat rowHeight = 26;
     CGFloat spacing = 8;
-    CGFloat controlsHeight = 10 * rowHeight + 9 * spacing;
+    CGFloat controlsHeight = 11 * rowHeight + 10 * spacing;
 
     // --- Controls container (bottom, fixed height) ---
     NSView *controlsContainer = [[NSView alloc] initWithFrame:NSMakeRect(
@@ -115,8 +127,8 @@
     CGFloat spacing = 8;
     CGFloat labelWidth = 55;
 
-    // 10 rows with spacing between them
-    CGFloat totalHeight = 10 * rowHeight + 9 * spacing;
+    // 11 rows with spacing between them
+    CGFloat totalHeight = 11 * rowHeight + 10 * spacing;
     CGFloat y = totalHeight;
 
     // --- Edit Button (top) ---
@@ -225,17 +237,22 @@
     self.backgroundColorWell.action = @selector(backgroundColorChanged:);
     [container addSubview:self.backgroundColorWell];
 
-    // --- Antialiasing + Smoothing (same row) ---
+    // --- Antialiasing + Smoothing + Hinting (same row) ---
     y -= (rowHeight + spacing);
-    self.antialiasCheckbox = [self makeCheckboxWithTitle:@"Antialiasing" action:@selector(renderOptionChanged:)];
-    self.antialiasCheckbox.frame = NSMakeRect(0, y, 120, rowHeight);
+    self.antialiasCheckbox = [self makeCheckboxWithTitle:@"Antialias" action:@selector(renderOptionChanged:)];
+    self.antialiasCheckbox.frame = NSMakeRect(0, y, 88, rowHeight);
     self.antialiasCheckbox.state = NSOnState;
     [container addSubview:self.antialiasCheckbox];
 
-    self.smoothingCheckbox = [self makeCheckboxWithTitle:@"Smoothing" action:@selector(renderOptionChanged:)];
-    self.smoothingCheckbox.frame = NSMakeRect(125, y, 100, rowHeight);
+    self.smoothingCheckbox = [self makeCheckboxWithTitle:@"Smooth" action:@selector(renderOptionChanged:)];
+    self.smoothingCheckbox.frame = NSMakeRect(88, y, 80, rowHeight);
     self.smoothingCheckbox.state = NSOnState;
     [container addSubview:self.smoothingCheckbox];
+
+    self.hintingCheckbox = [self makeCheckboxWithTitle:@"Hinting" action:@selector(renderOptionChanged:)];
+    self.hintingCheckbox.frame = NSMakeRect(168, y, 80, rowHeight);
+    self.hintingCheckbox.state = NSOnState;
+    [container addSubview:self.hintingCheckbox];
 
     // --- Subpixel Positioning + Quantization (same row) ---
     y -= (rowHeight + spacing);
@@ -268,6 +285,13 @@
     self.ligaturesPopup.target = self;
     self.ligaturesPopup.action = @selector(ligaturesChanged:);
     [container addSubview:self.ligaturesPopup];
+
+    // --- Bitmap Strikes ---
+    y -= (rowHeight + spacing);
+    self.bitmapStrikesCheckbox = [self makeCheckboxWithTitle:@"Bitmap Strikes" action:@selector(renderOptionChanged:)];
+    self.bitmapStrikesCheckbox.frame = NSMakeRect(0, y, 280, rowHeight);
+    self.bitmapStrikesCheckbox.state = NSOffState;
+    [container addSubview:self.bitmapStrikesCheckbox];
 
     // --- Inspector Scale ---
     y -= (rowHeight + spacing);
@@ -321,13 +345,137 @@
 
     CGFloat visibleWidth = self.scrollView.contentSize.width;
     if (visibleWidth <= 0) visibleWidth = 334; // fallback
-    // Layout text at reduced width so scaled result fills the visible area
     CGFloat baseWidth = visibleWidth / self.inspectorScale;
-
     CGFloat textInset = 8.0;
     CGFloat contentWidth = baseWidth - textInset * 2;
 
-    // Use CoreText to measure text height
+    NSImage *image;
+    CGFloat textWidth, textHeight;
+
+    if (self.useBitmapStrikes) {
+        image = [self renderBitmapStrikesWithBaseWidth:baseWidth
+                                            textInset:textInset
+                                         contentWidth:contentWidth
+                                            textWidth:&textWidth
+                                           textHeight:&textHeight];
+    } else {
+        image = [self renderCoreTextWithBaseWidth:baseWidth
+                                        textInset:textInset
+                                     contentWidth:contentWidth
+                                        textWidth:&textWidth
+                                       textHeight:&textHeight];
+    }
+
+    if (!image) return;
+
+    // Update render view — ensure it fills the entire scroll view content area
+    CGFloat scaledWidth = textWidth * self.inspectorScale;
+    CGFloat scaledHeight = textHeight * self.inspectorScale;
+    NSSize visibleSize = self.scrollView.contentSize;
+    CGFloat viewWidth = MAX(scaledWidth, visibleSize.width);
+    CGFloat viewHeight = MAX(scaledHeight, visibleSize.height);
+
+    self.renderView.fillColor = self.textBackgroundColor;
+    self.renderView.renderedImage = image;
+    self.renderView.imageDrawSize = NSMakeSize(scaledWidth, scaledHeight);
+    [self.renderView setFrameSize:NSMakeSize(viewWidth, viewHeight)];
+    [self.renderView setNeedsDisplay:YES];
+}
+
+- (NSImage *)renderBitmapStrikesWithBaseWidth:(CGFloat)baseWidth
+                                    textInset:(CGFloat)textInset
+                                 contentWidth:(CGFloat)contentWidth
+                                    textWidth:(CGFloat *)outTextWidth
+                                   textHeight:(CGFloat *)outTextHeight {
+    // Lazily init the bitmap renderer with the current font's file
+    NSFont *font = self.currentFont;
+    CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)font.fontName,
+                                            font.pointSize, NULL);
+    NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
+    CFRelease(ctFont);
+
+    NSString *fontPath = fontURL.path;
+    if (!fontPath) return nil;
+
+    // Recreate renderer if font changed
+    if (!self.bitmapRenderer || ![fontPath isEqualToString:self.bitmapRenderer.fontPath]) {
+        self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
+    }
+    if (!self.bitmapRenderer) return nil;
+
+    // Map font point size to nearest available ppem
+    NSInteger requestedPPEM = (NSInteger)round(font.pointSize);
+    NSInteger ppem = [self.bitmapRenderer nearestPPEM:requestedPPEM];
+    if (ppem == 0) return nil;
+
+    // Measure text to determine image size (in pixels, 1x)
+    NSSize measuredSize = [self.bitmapRenderer measureString:self.displayText
+                                                        ppem:ppem
+                                                    maxWidth:contentWidth
+                                                   kernExtra:self.kernValue];
+
+    CGFloat textWidth = baseWidth;
+    CGFloat textHeight = measuredSize.height + textInset * 2;
+    if (textHeight < 40) textHeight = 40;
+
+    *outTextWidth = textWidth;
+    *outTextHeight = textHeight;
+
+    // Create 1x bitmap context (bitmap strikes are inherently 1x)
+    NSInteger pixelWidth = (NSInteger)textWidth;
+    NSInteger pixelHeight = (NSInteger)textHeight;
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight, 8, 0,
+        colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(colorSpace);
+
+    if (!cgCtx) return nil;
+
+    // Flip coordinate system so y=0 is at top (matching bitmap strike top-down rendering)
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    // Fill background
+    NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, bgRGB.redComponent, bgRGB.greenComponent,
+                             bgRGB.blueComponent, bgRGB.alphaComponent);
+    CGContextFillRect(cgCtx, CGRectMake(0, 0, textWidth, textHeight));
+
+    // Create foreground CGColor
+    NSColor *fgRGB = [self.textForegroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGFloat fgComps[] = { fgRGB.redComponent, fgRGB.greenComponent,
+                          fgRGB.blueComponent, fgRGB.alphaComponent };
+    CGColorSpaceRef fgCS = CGColorSpaceCreateDeviceRGB();
+    CGColorRef fgColor = CGColorCreate(fgCS, fgComps);
+    CGColorSpaceRelease(fgCS);
+
+    // Render glyphs using CGContextFillRect (goes through CTM for correct orientation)
+    [self.bitmapRenderer renderString:self.displayText
+                              atPoint:CGPointMake(textInset, textInset)
+                                 ppem:ppem
+                             maxWidth:contentWidth
+                          intoContext:cgCtx
+                           foreground:fgColor
+                            kernExtra:self.kernValue];
+
+    CGColorRelease(fgColor);
+
+    // Create NSImage from bitmap
+    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+    CGContextRelease(cgCtx);
+
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
+
+    return image;
+}
+
+- (NSImage *)renderCoreTextWithBaseWidth:(CGFloat)baseWidth
+                               textInset:(CGFloat)textInset
+                            contentWidth:(CGFloat)contentWidth
+                               textWidth:(CGFloat *)outTextWidth
+                              textHeight:(CGFloat *)outTextHeight {
     CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)self.currentFont.fontName,
                                             self.currentFont.pointSize, NULL);
     CTParagraphStyleSetting settings[] = {};
@@ -348,7 +496,6 @@
 
     CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(attrStr);
 
-    // Measure how much height the text needs
     CFRange fitRange;
     CGSize suggestedSize = CTFramesetterSuggestFrameSizeWithConstraints(framesetter,
         CFRangeMake(0, 0), NULL, CGSizeMake(contentWidth, CGFLOAT_MAX), &fitRange);
@@ -357,7 +504,9 @@
     CGFloat textHeight = ceil(suggestedSize.height) + textInset * 2;
     if (textHeight < 40) textHeight = 40;
 
-    // Determine backing scale
+    *outTextWidth = textWidth;
+    *outTextHeight = textHeight;
+
     CGFloat backingScale = 1.0;
     if (self.retinaEnabled) {
         backingScale = self.view.window.backingScaleFactor;
@@ -367,7 +516,6 @@
     NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
     NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
 
-    // Create CGBitmapContext at exact pixel dimensions for resolution control
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight, 8, 0,
         colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
@@ -378,14 +526,10 @@
         CFRelease(attrStr);
         CFRelease(paragraphStyle);
         CFRelease(ctFont);
-        return;
+        return nil;
     }
 
-    // Scale from points to pixels
     CGContextScaleCTM(cgCtx, backingScale, backingScale);
-
-    // Flip coordinate system so y=0 is at top (CoreText uses the CTM directly,
-    // no isFlipped check, so this is all we need for correct orientation)
     CGContextTranslateCTM(cgCtx, 0, textHeight);
     CGContextScaleCTM(cgCtx, 1.0, -1.0);
 
@@ -393,6 +537,7 @@
     CGContextSetShouldAntialias(cgCtx, self.antialiased);
     CGContextSetShouldSmoothFonts(cgCtx, self.fontSmoothing);
     CGContextSetAllowsFontSmoothing(cgCtx, self.fontSmoothing);
+    if (_setAllowsFontHinting) _setAllowsFontHinting(cgCtx, self.hinting);
     CGContextSetShouldSubpixelPositionFonts(cgCtx, self.subpixelPositioning);
     CGContextSetAllowsFontSubpixelPositioning(cgCtx, self.subpixelPositioning);
     CGContextSetShouldSubpixelQuantizeFonts(cgCtx, self.subpixelQuantization);
@@ -403,17 +548,10 @@
                              bgRGB.blueComponent, bgRGB.alphaComponent);
     CGContextFillRect(cgCtx, CGRectMake(0, 0, textWidth, textHeight));
 
-    // Draw text with CoreText — note: CTFrameDraw draws in CG coordinates
-    // (y=0 at bottom), but we've flipped the CTM so we need to set up the
-    // path rect in our flipped coordinate system. In our flipped space,
-    // the text rect top-left is (textInset, textInset).
-    // After our flip transform, CG sees this as bottom-up, which is what
-    // CoreText expects. We just need to un-flip the text rect for CoreText.
+    // Draw text with CoreText
     CGContextSaveGState(cgCtx);
-    // Undo the flip for CoreText: it handles its own text direction
     CGContextTranslateCTM(cgCtx, 0, textHeight);
     CGContextScaleCTM(cgCtx, 1.0, -1.0);
-    // Now we're back in standard CG coordinates (y=0 at bottom)
     CGRect textRect = CGRectMake(textInset, textInset, contentWidth, textHeight - textInset * 2);
     CGMutablePathRef path = CGPathCreateMutable();
     CGPathAddRect(path, NULL, textRect);
@@ -423,7 +561,6 @@
     CGPathRelease(path);
     CGContextRestoreGState(cgCtx);
 
-    // Create NSImage from the bitmap context
     CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
     CGContextRelease(cgCtx);
 
@@ -435,18 +572,7 @@
     CFRelease(paragraphStyle);
     CFRelease(ctFont);
 
-    // Update render view — ensure it fills the entire scroll view content area
-    CGFloat scaledWidth = textWidth * self.inspectorScale;
-    CGFloat scaledHeight = textHeight * self.inspectorScale;
-    NSSize visibleSize = self.scrollView.contentSize;
-    CGFloat viewWidth = MAX(scaledWidth, visibleSize.width);
-    CGFloat viewHeight = MAX(scaledHeight, visibleSize.height);
-
-    self.renderView.fillColor = self.textBackgroundColor;
-    self.renderView.renderedImage = image;
-    self.renderView.imageDrawSize = NSMakeSize(scaledWidth, scaledHeight);
-    [self.renderView setFrameSize:NSMakeSize(viewWidth, viewHeight)];
-    [self.renderView setNeedsDisplay:YES];
+    return image;
 }
 
 #pragma mark - Actions
@@ -497,9 +623,11 @@
 - (void)renderOptionChanged:(id)sender {
     self.antialiased = (self.antialiasCheckbox.state == NSOnState);
     self.fontSmoothing = (self.smoothingCheckbox.state == NSOnState);
+    self.hinting = (self.hintingCheckbox.state == NSOnState);
     self.subpixelPositioning = (self.subpixelPosCheckbox.state == NSOnState);
     self.subpixelQuantization = (self.subpixelQuantCheckbox.state == NSOnState);
     self.retinaEnabled = (self.retinaCheckbox.state == NSOnState);
+    self.useBitmapStrikes = (self.bitmapStrikesCheckbox.state == NSOnState);
     [self renderText];
     [self saveSettings];
 }
@@ -572,12 +700,14 @@
     [defaults setObject:self.variantPopup.titleOfSelectedItem forKey:@"fontVariant"];
     [defaults setBool:self.antialiased forKey:@"antialiased"];
     [defaults setBool:self.fontSmoothing forKey:@"fontSmoothing"];
+    [defaults setBool:self.hinting forKey:@"hinting"];
     [defaults setBool:self.subpixelPositioning forKey:@"subpixelPositioning"];
     [defaults setBool:self.subpixelQuantization forKey:@"subpixelQuantization"];
     [defaults setBool:self.retinaEnabled forKey:@"retinaEnabled"];
     [defaults setInteger:self.ligatureLevel forKey:@"ligatureLevel"];
     [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
     [defaults setDouble:self.kernValue forKey:@"kernValue"];
+    [defaults setBool:self.useBitmapStrikes forKey:@"useBitmapStrikes"];
 
     NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
     [defaults setObject:bgData forKey:@"backgroundColor"];
@@ -618,6 +748,11 @@
         self.smoothingCheckbox.state = self.fontSmoothing ? NSOnState : NSOffState;
     }
 
+    if ([defaults objectForKey:@"hinting"]) {
+        self.hinting = [defaults boolForKey:@"hinting"];
+        self.hintingCheckbox.state = self.hinting ? NSOnState : NSOffState;
+    }
+
     if ([defaults objectForKey:@"subpixelPositioning"]) {
         self.subpixelPositioning = [defaults boolForKey:@"subpixelPositioning"];
         self.subpixelPosCheckbox.state = self.subpixelPositioning ? NSOnState : NSOffState;
@@ -648,6 +783,11 @@
         self.kernValue = [defaults doubleForKey:@"kernValue"];
         self.kernField.stringValue = [NSString stringWithFormat:@"%.1f", self.kernValue];
         self.kernStepper.doubleValue = self.kernValue;
+    }
+
+    if ([defaults objectForKey:@"useBitmapStrikes"]) {
+        self.useBitmapStrikes = [defaults boolForKey:@"useBitmapStrikes"];
+        self.bitmapStrikesCheckbox.state = self.useBitmapStrikes ? NSOnState : NSOffState;
     }
 
     NSData *bgData = [defaults objectForKey:@"backgroundColor"];

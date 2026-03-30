@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 
 @class TextRenderView;
+@class BitmapFontRenderer;
 
 @interface ViewController : NSViewController
 
@@ -17,10 +18,12 @@
 @property (nonatomic, strong) NSPopUpButton *variantPopup;
 @property (nonatomic, strong) NSButton *antialiasCheckbox;
 @property (nonatomic, strong) NSButton *smoothingCheckbox;
+@property (nonatomic, strong) NSButton *hintingCheckbox;
 @property (nonatomic, strong) NSButton *subpixelPosCheckbox;
 @property (nonatomic, strong) NSButton *subpixelQuantCheckbox;
 @property (nonatomic, strong) NSButton *retinaCheckbox;
 @property (nonatomic, strong) NSPopUpButton *ligaturesPopup;
+@property (nonatomic, strong) NSButton *bitmapStrikesCheckbox;
 @property (nonatomic, strong) NSPopUpButton *scalePopup;
 @property (nonatomic, strong) NSColorWell *backgroundColorWell;
 @property (nonatomic, strong) NSColorWell *foregroundColorWell;
@@ -35,11 +38,14 @@
 @property (nonatomic, assign) BOOL isEditing;
 @property (nonatomic, assign) BOOL antialiased;
 @property (nonatomic, assign) BOOL fontSmoothing;
+@property (nonatomic, assign) BOOL hinting;
 @property (nonatomic, assign) BOOL subpixelPositioning;
 @property (nonatomic, assign) BOOL subpixelQuantization;
 @property (nonatomic, assign) BOOL retinaEnabled;
 @property (nonatomic, assign) NSInteger ligatureLevel;
 @property (nonatomic, assign) CGFloat inspectorScale;
 @property (nonatomic, assign) CGFloat kernValue;
+@property (nonatomic, assign) BOOL useBitmapStrikes;
+@property (nonatomic, strong) BitmapFontRenderer *bitmapRenderer;
 
 @end
