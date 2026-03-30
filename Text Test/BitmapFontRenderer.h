@@ -43,4 +43,8 @@
 /// Check whether hdmx data exists for the given ppem.
 - (BOOL)hasHdmxForPPEM:(NSInteger)ppem;
 
+/// Get the bdat bitmap strike advance width for a character at a given ppem.
+/// Returns 0 if no bitmap strike exists for this character/ppem.
+- (uint8_t)bdatAdvanceForCharacter:(unichar)ch ppem:(NSInteger)ppem;
+
 @end

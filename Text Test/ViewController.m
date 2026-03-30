@@ -39,7 +39,7 @@ static void _resolveFontHintingSPI(void) {
 #pragma mark - View Lifecycle
 
 - (void)loadView {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 450)];
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 550)];
 
     // Default state
     self.displayText = @"The quick brown fox jumps over the lazy dog.";
@@ -93,8 +93,24 @@ static void _resolveFontHintingSPI(void) {
     controlsContainer.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [self.view addSubview:controlsContainer];
 
+    // --- Diagnostic label (between controls and scroll view) ---
+    CGFloat diagHeight = 100;
+    CGFloat diagY = margin + controlsHeight + controlsSpacing;
+    self.diagnosticLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(
+        margin, diagY, viewWidth - margin * 2, diagHeight)];
+    self.diagnosticLabel.editable = NO;
+    self.diagnosticLabel.selectable = YES;
+    self.diagnosticLabel.bezeled = YES;
+    self.diagnosticLabel.bezelStyle = NSTextFieldSquareBezel;
+    self.diagnosticLabel.drawsBackground = YES;
+    self.diagnosticLabel.backgroundColor = [NSColor colorWithCalibratedWhite:0.95 alpha:1.0];
+    self.diagnosticLabel.font = [NSFont fontWithName:@"Monaco" size:9];
+    self.diagnosticLabel.stringValue = @"";
+    self.diagnosticLabel.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    [self.view addSubview:self.diagnosticLabel];
+
     // --- Scroll view (top, fills remaining space) ---
-    CGFloat scrollY = margin + controlsHeight + controlsSpacing;
+    CGFloat scrollY = diagY + diagHeight + controlsSpacing;
     self.scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(
         margin, scrollY, viewWidth - margin * 2, viewHeight - scrollY - margin)];
     self.scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -286,17 +302,23 @@ static void _resolveFontHintingSPI(void) {
     self.ligaturesPopup.action = @selector(ligaturesChanged:);
     [container addSubview:self.ligaturesPopup];
 
-    // --- Bitmap Strikes + Integer Widths ---
+    // --- Render Mode ---
     y -= (rowHeight + spacing);
-    self.bitmapStrikesCheckbox = [self makeCheckboxWithTitle:@"Bitmap Strikes" action:@selector(renderOptionChanged:)];
-    self.bitmapStrikesCheckbox.frame = NSMakeRect(0, y, 130, rowHeight);
-    self.bitmapStrikesCheckbox.state = NSOffState;
-    [container addSubview:self.bitmapStrikesCheckbox];
+    NSTextField *modeLabel = [self makeLabelWithString:@"Mode:"];
+    modeLabel.frame = NSMakeRect(0, y, labelWidth, rowHeight);
+    [container addSubview:modeLabel];
 
-    self.integerWidthsCheckbox = [self makeCheckboxWithTitle:@"Int Widths" action:@selector(renderOptionChanged:)];
-    self.integerWidthsCheckbox.frame = NSMakeRect(130, y, 110, rowHeight);
-    self.integerWidthsCheckbox.state = NSOffState;
-    [container addSubview:self.integerWidthsCheckbox];
+    self.renderModePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 225, rowHeight) pullsDown:NO];
+    [self.renderModePopup addItemWithTitle:@"CoreText"];
+    [self.renderModePopup addItemWithTitle:@"CT (auto kern)"];
+    [self.renderModePopup addItemWithTitle:@"AppKit Layout"];
+    [self.renderModePopup addItemWithTitle:@"Bitmap Strikes"];
+    [self.renderModePopup addItemWithTitle:@"CT (screen adv)"];
+    [self.renderModePopup addItemWithTitle:@"CT (bdat adv)"];
+    [self.renderModePopup selectItemAtIndex:0];
+    self.renderModePopup.target = self;
+    self.renderModePopup.action = @selector(renderModeChanged:);
+    [container addSubview:self.renderModePopup];
 
     // --- Inspector Scale ---
     y -= (rowHeight + spacing);
@@ -357,21 +379,56 @@ static void _resolveFontHintingSPI(void) {
     NSImage *image;
     CGFloat textWidth, textHeight;
 
-    if (self.useBitmapStrikes) {
-        image = [self renderBitmapStrikesWithBaseWidth:baseWidth
+    switch (self.renderMode) {
+        case 0: // CoreText
+        case 1: // CT (auto kern)
+            image = [self renderCoreTextWithBaseWidth:baseWidth
                                             textInset:textInset
                                          contentWidth:contentWidth
                                             textWidth:&textWidth
                                            textHeight:&textHeight];
-    } else {
-        image = [self renderCoreTextWithBaseWidth:baseWidth
-                                        textInset:textInset
-                                     contentWidth:contentWidth
-                                        textWidth:&textWidth
-                                       textHeight:&textHeight];
+            break;
+        case 2: // AppKit Layout
+            image = [self renderAppKitLayoutWithBaseWidth:baseWidth
+                                               textInset:textInset
+                                            contentWidth:contentWidth
+                                               textWidth:&textWidth
+                                              textHeight:&textHeight];
+            break;
+        case 3: // Bitmap Strikes
+            image = [self renderBitmapStrikesWithBaseWidth:baseWidth
+                                                textInset:textInset
+                                             contentWidth:contentWidth
+                                                textWidth:&textWidth
+                                               textHeight:&textHeight];
+            break;
+        case 4: // CT (screen adv)
+            image = [self renderScreenAdvancesWithBaseWidth:baseWidth
+                                                  textInset:textInset
+                                               contentWidth:contentWidth
+                                                  textWidth:&textWidth
+                                                 textHeight:&textHeight];
+            break;
+        case 5: // CT (bdat adv)
+            image = [self renderBdatAdvancesWithBaseWidth:baseWidth
+                                                textInset:textInset
+                                             contentWidth:contentWidth
+                                                textWidth:&textWidth
+                                               textHeight:&textHeight];
+            break;
+        default:
+            image = [self renderCoreTextWithBaseWidth:baseWidth
+                                            textInset:textInset
+                                         contentWidth:contentWidth
+                                            textWidth:&textWidth
+                                           textHeight:&textHeight];
+            break;
     }
 
     if (!image) return;
+
+    // Update diagnostics
+    [self updateDiagnostics];
 
     // Update render view — ensure it fills the entire scroll view content area
     CGFloat scaledWidth = textWidth * self.inspectorScale;
@@ -476,6 +533,367 @@ static void _resolveFontHintingSPI(void) {
     return image;
 }
 
+- (NSImage *)renderAppKitLayoutWithBaseWidth:(CGFloat)baseWidth
+                                    textInset:(CGFloat)textInset
+                                 contentWidth:(CGFloat)contentWidth
+                                    textWidth:(CGFloat *)outTextWidth
+                                   textHeight:(CGFloat *)outTextHeight {
+    // Use NSLayoutManager for glyph layout (same engine as NSTextView),
+    // rendered into our custom bitmap context for full control over rendering settings.
+
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+    [attrs setObject:self.currentFont forKey:NSFontAttributeName];
+    [attrs setObject:self.textForegroundColor forKey:NSForegroundColorAttributeName];
+    // Only set kern attribute when non-zero; leaving it unset preserves the font's
+    // built-in kerning pairs (setting 0.0 disables them).
+    if (self.kernValue != 0.0) {
+        [attrs setObject:@(self.kernValue) forKey:NSKernAttributeName];
+    }
+    [attrs setObject:@(self.ligatureLevel) forKey:NSLigatureAttributeName];
+
+    NSTextStorage *textStorage = [[NSTextStorage alloc] initWithString:self.displayText
+                                                           attributes:attrs];
+    NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
+    [layoutManager setUsesScreenFonts:YES]; // Match NSTextView behavior
+    NSTextContainer *textContainer = [[NSTextContainer alloc]
+        initWithContainerSize:NSMakeSize(contentWidth, CGFLOAT_MAX)];
+    textContainer.lineFragmentPadding = 0;
+    [layoutManager addTextContainer:textContainer];
+    [textStorage addLayoutManager:layoutManager];
+
+    [layoutManager ensureLayoutForTextContainer:textContainer];
+    NSRect usedRect = [layoutManager usedRectForTextContainer:textContainer];
+
+    CGFloat textWidth = baseWidth;
+    CGFloat textHeight = ceil(usedRect.size.height) + textInset * 2;
+    if (textHeight < 40) textHeight = 40;
+
+    *outTextWidth = textWidth;
+    *outTextHeight = textHeight;
+
+    // Create bitmap context
+    CGFloat backingScale = 1.0;
+    if (self.retinaEnabled) {
+        backingScale = self.view.window.backingScaleFactor;
+        if (backingScale < 1.0) backingScale = 2.0;
+    }
+
+    NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
+    NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight, 8, 0,
+        colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(colorSpace);
+    if (!cgCtx) return nil;
+
+    // Scale for retina, then flip for NSLayoutManager (expects y=0 at top)
+    CGContextScaleCTM(cgCtx, backingScale, backingScale);
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    // Configure rendering options on the CG context
+    CGContextSetShouldAntialias(cgCtx, self.antialiased);
+    CGContextSetShouldSmoothFonts(cgCtx, self.fontSmoothing);
+    CGContextSetAllowsFontSmoothing(cgCtx, self.fontSmoothing);
+    if (_setAllowsFontHinting) _setAllowsFontHinting(cgCtx, self.hinting);
+    CGContextSetShouldSubpixelPositionFonts(cgCtx, self.subpixelPositioning);
+    CGContextSetAllowsFontSubpixelPositioning(cgCtx, self.subpixelPositioning);
+    CGContextSetShouldSubpixelQuantizeFonts(cgCtx, self.subpixelQuantization);
+
+    // Fill background
+    NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, bgRGB.redComponent, bgRGB.greenComponent,
+                             bgRGB.blueComponent, bgRGB.alphaComponent);
+    CGContextFillRect(cgCtx, CGRectMake(0, 0, textWidth, textHeight));
+
+    // Draw glyphs via NSLayoutManager into our custom bitmap context.
+    // graphicsContextWithGraphicsPort: is the 10.4+ API (deprecated in 10.14).
+    NSGraphicsContext *gctx = [NSGraphicsContext graphicsContextWithGraphicsPort:cgCtx flipped:YES];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:gctx];
+
+    NSRange glyphRange = [layoutManager glyphRangeForTextContainer:textContainer];
+    [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:NSMakePoint(textInset, textInset)];
+
+    [NSGraphicsContext restoreGraphicsState];
+
+    // Create image
+    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+    CGContextRelease(cgCtx);
+
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
+
+    return image;
+}
+
+- (NSImage *)renderBdatAdvancesWithBaseWidth:(CGFloat)baseWidth
+                                     textInset:(CGFloat)textInset
+                                  contentWidth:(CGFloat)contentWidth
+                                     textWidth:(CGFloat *)outTextWidth
+                                    textHeight:(CGFloat *)outTextHeight {
+    // Render glyphs using CTFontDrawGlyphs but positioned at bdat bitmap strike advances.
+    // These advances are baked into the font file and identical on every macOS version.
+
+    NSFont *font = self.currentFont;
+    CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)font.fontName,
+                                            font.pointSize, NULL);
+
+    // Ensure bitmap renderer is initialized
+    NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
+    NSString *fontPath = fontURL.path;
+    if (fontPath && (!self.bitmapRenderer || ![fontPath isEqualToString:self.bitmapRenderer.fontPath])) {
+        self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
+    }
+
+    NSInteger ppem = (NSInteger)round(font.pointSize);
+
+    // Get glyphs for CTFontDrawGlyphs
+    NSInteger charCount = (NSInteger)self.displayText.length;
+    UniChar *characters = malloc(sizeof(UniChar) * charCount);
+    CGGlyph *glyphs = malloc(sizeof(CGGlyph) * charCount);
+    [self.displayText getCharacters:characters range:NSMakeRange(0, charCount)];
+    CTFontGetGlyphsForCharacters(ctFont, characters, glyphs, charCount);
+
+    // Get bdat advances and compute positions
+    CGFloat *xPositions = malloc(sizeof(CGFloat) * charCount);
+    CGFloat curX = 0;
+
+    // Get line metrics from bitmap renderer
+    CGFloat ascender = 0, descender = 0;
+    if (self.bitmapRenderer) {
+        [self.bitmapRenderer getMetricsForPPEM:ppem ascender:&ascender descender:&descender];
+    }
+    CGFloat lineHeight = ascender - descender;
+    if (lineHeight < 1) lineHeight = ceil(font.pointSize * 1.2);
+
+    NSInteger lineCount = 1;
+    for (NSInteger i = 0; i < charCount; i++) {
+        if (curX > 0 && curX >= contentWidth) {
+            lineCount++;
+            curX = 0;
+        }
+        xPositions[i] = curX;
+        CGFloat advance;
+        if (self.bitmapRenderer) {
+            uint8_t bdatAdv = [self.bitmapRenderer bdatAdvanceForCharacter:characters[i] ppem:ppem];
+            advance = (bdatAdv > 0) ? (CGFloat)bdatAdv : 6.0; // fallback
+        } else {
+            advance = 6.0;
+        }
+        if (self.kernValue != 0.0) advance += self.kernValue;
+        curX += advance;
+    }
+
+    CGFloat textWidth = baseWidth;
+    CGFloat textHeight = lineCount * lineHeight + textInset * 2;
+    if (textHeight < 40) textHeight = 40;
+
+    *outTextWidth = textWidth;
+    *outTextHeight = textHeight;
+
+    // Create bitmap context
+    CGFloat backingScale = 1.0;
+    if (self.retinaEnabled) {
+        backingScale = self.view.window.backingScaleFactor;
+        if (backingScale < 1.0) backingScale = 2.0;
+    }
+    NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
+    NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight, 8, 0,
+        colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(colorSpace);
+    if (!cgCtx) {
+        free(characters); free(glyphs); free(xPositions);
+        CFRelease(ctFont);
+        return nil;
+    }
+
+    CGContextScaleCTM(cgCtx, backingScale, backingScale);
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    CGContextSetShouldAntialias(cgCtx, self.antialiased);
+    CGContextSetShouldSmoothFonts(cgCtx, self.fontSmoothing);
+    CGContextSetAllowsFontSmoothing(cgCtx, self.fontSmoothing);
+    if (_setAllowsFontHinting) _setAllowsFontHinting(cgCtx, self.hinting);
+    CGContextSetShouldSubpixelPositionFonts(cgCtx, self.subpixelPositioning);
+    CGContextSetAllowsFontSubpixelPositioning(cgCtx, self.subpixelPositioning);
+    CGContextSetShouldSubpixelQuantizeFonts(cgCtx, self.subpixelQuantization);
+
+    // Fill background
+    NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, bgRGB.redComponent, bgRGB.greenComponent,
+                             bgRGB.blueComponent, bgRGB.alphaComponent);
+    CGContextFillRect(cgCtx, CGRectMake(0, 0, textWidth, textHeight));
+
+    // Set foreground color
+    NSColor *fgRGB = [self.textForegroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, fgRGB.redComponent, fgRGB.greenComponent,
+                             fgRGB.blueComponent, fgRGB.alphaComponent);
+
+    // Draw glyphs at bdat-computed positions
+    CGContextSaveGState(cgCtx);
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    CGFloat baseline = textInset + ascender;
+    CGFloat lineStartY = 0;
+    CGFloat prevX = -1;
+    for (NSInteger i = 0; i < charCount; i++) {
+        CGFloat drawX = textInset + xPositions[i];
+        if (i > 0 && xPositions[i] < prevX) {
+            lineStartY += lineHeight;
+        }
+        prevX = xPositions[i];
+        CGFloat drawY = textHeight - (baseline + lineStartY);
+        CGPoint pos = CGPointMake(drawX, drawY);
+        CTFontDrawGlyphs(ctFont, &glyphs[i], &pos, 1, cgCtx);
+    }
+    CGContextRestoreGState(cgCtx);
+
+    free(characters);
+    free(glyphs);
+    free(xPositions);
+
+    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+    CGContextRelease(cgCtx);
+
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
+    CFRelease(ctFont);
+
+    return image;
+}
+
+- (NSImage *)renderScreenAdvancesWithBaseWidth:(CGFloat)baseWidth
+                                      textInset:(CGFloat)textInset
+                                   contentWidth:(CGFloat)contentWidth
+                                      textWidth:(CGFloat *)outTextWidth
+                                     textHeight:(CGFloat *)outTextHeight {
+    // Render glyphs using CTFontDrawGlyphs but positioned at screen font integer advances.
+    // The screen font provides the same integer advance widths that NSTextView uses.
+
+    NSFont *screenFont = [self.currentFont screenFont];
+    if (!screenFont) screenFont = self.currentFont;
+
+    CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)self.currentFont.fontName,
+                                            self.currentFont.pointSize, NULL);
+
+    // Get glyphs
+    NSInteger charCount = (NSInteger)self.displayText.length;
+    UniChar *characters = malloc(sizeof(UniChar) * charCount);
+    CGGlyph *glyphs = malloc(sizeof(CGGlyph) * charCount);
+    [self.displayText getCharacters:characters range:NSMakeRange(0, charCount)];
+    CTFontGetGlyphsForCharacters(ctFont, characters, glyphs, charCount);
+
+    // Get screen font advances and compute line breaks
+    CGFloat *xPositions = malloc(sizeof(CGFloat) * charCount);
+    CGFloat curX = 0;
+    CGFloat lineHeight = ceil([screenFont ascender] - [screenFont descender] + [screenFont leading]);
+    if (lineHeight < 1) lineHeight = ceil(self.currentFont.pointSize * 1.2);
+    NSInteger lineCount = 1;
+
+    for (NSInteger i = 0; i < charCount; i++) {
+        if (curX > 0 && curX >= contentWidth) {
+            lineCount++;
+            curX = 0;
+        }
+        xPositions[i] = curX;
+        CGFloat advance = [screenFont advancementForGlyph:(NSGlyph)glyphs[i]].width;
+        if (self.kernValue != 0.0) advance += self.kernValue;
+        curX += advance;
+    }
+
+    CGFloat textWidth = baseWidth;
+    CGFloat textHeight = lineCount * lineHeight + textInset * 2;
+    if (textHeight < 40) textHeight = 40;
+
+    *outTextWidth = textWidth;
+    *outTextHeight = textHeight;
+
+    // Create bitmap context (1x, no retina — matching bitmap font rendering)
+    CGFloat backingScale = 1.0;
+    if (self.retinaEnabled) {
+        backingScale = self.view.window.backingScaleFactor;
+        if (backingScale < 1.0) backingScale = 2.0;
+    }
+    NSInteger pixelWidth = (NSInteger)(textWidth * backingScale);
+    NSInteger pixelHeight = (NSInteger)(textHeight * backingScale);
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(NULL, pixelWidth, pixelHeight, 8, 0,
+        colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(colorSpace);
+    if (!cgCtx) {
+        free(characters); free(glyphs); free(xPositions);
+        CFRelease(ctFont);
+        return nil;
+    }
+
+    CGContextScaleCTM(cgCtx, backingScale, backingScale);
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    // Configure rendering
+    CGContextSetShouldAntialias(cgCtx, self.antialiased);
+    CGContextSetShouldSmoothFonts(cgCtx, self.fontSmoothing);
+    CGContextSetAllowsFontSmoothing(cgCtx, self.fontSmoothing);
+    if (_setAllowsFontHinting) _setAllowsFontHinting(cgCtx, self.hinting);
+    CGContextSetShouldSubpixelPositionFonts(cgCtx, self.subpixelPositioning);
+    CGContextSetAllowsFontSubpixelPositioning(cgCtx, self.subpixelPositioning);
+    CGContextSetShouldSubpixelQuantizeFonts(cgCtx, self.subpixelQuantization);
+
+    // Fill background
+    NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, bgRGB.redComponent, bgRGB.greenComponent,
+                             bgRGB.blueComponent, bgRGB.alphaComponent);
+    CGContextFillRect(cgCtx, CGRectMake(0, 0, textWidth, textHeight));
+
+    // Set foreground color
+    NSColor *fgRGB = [self.textForegroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    CGContextSetRGBFillColor(cgCtx, fgRGB.redComponent, fgRGB.greenComponent,
+                             fgRGB.blueComponent, fgRGB.alphaComponent);
+
+    // Draw glyphs one by one at screen font positions
+    // CTFontDrawGlyphs uses the flipped CG context, so we need to un-flip for text
+    CGContextSaveGState(cgCtx);
+    CGContextTranslateCTM(cgCtx, 0, textHeight);
+    CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    CGFloat baseline = textInset + [screenFont ascender];
+    CGFloat lineStartY = 0;
+    CGFloat prevX = -1;
+    for (NSInteger i = 0; i < charCount; i++) {
+        CGFloat drawX = textInset + xPositions[i];
+        // Detect line wrap (xPositions resets to 0)
+        if (i > 0 && xPositions[i] < prevX) {
+            lineStartY += lineHeight;
+        }
+        prevX = xPositions[i];
+        CGFloat drawY = textHeight - (baseline + lineStartY);
+        CGPoint pos = CGPointMake(drawX, drawY);
+        CTFontDrawGlyphs(ctFont, &glyphs[i], &pos, 1, cgCtx);
+    }
+    CGContextRestoreGState(cgCtx);
+
+    free(characters);
+    free(glyphs);
+    free(xPositions);
+
+    CGImageRef cgImage = CGBitmapContextCreateImage(cgCtx);
+    CGContextRelease(cgCtx);
+
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
+    CFRelease(ctFont);
+
+    return image;
+}
+
 - (NSImage *)renderCoreTextWithBaseWidth:(CGFloat)baseWidth
                                textInset:(CGFloat)textInset
                             contentWidth:(CGFloat)contentWidth
@@ -496,75 +914,20 @@ static void _resolveFontHintingSPI(void) {
 
     NSNumber *ligatureNumber = @(self.ligatureLevel);
 
-    CFAttributedStringRef attrStr;
-
-    if (self.useIntegerWidths) {
-        // Use hdmx integer advances via per-character kern adjustments.
-        // CoreText uses fractional hmtx advances; hdmx has hand-tuned integer pixel
-        // widths that match the classic Mac OS rendering.
-        // For each glyph: kern = hdmxAdvance - coreTextAdvance + userKern
-        // This makes the effective advance = hdmxAdvance + userKern.
-
-        // Ensure bitmap renderer is initialized for hdmx access
-        if (!self.bitmapRenderer) {
-            NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
-            NSString *fontPath = fontURL.path;
-            if (fontPath) {
-                self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
-            }
-        }
-
-        NSInteger ppem = (NSInteger)round(self.currentFont.pointSize);
-
-        BOOL hasHdmx = self.bitmapRenderer && [self.bitmapRenderer hasHdmxForPPEM:ppem];
-
-        // Base attributes without kern (kern will be per-character)
-        NSDictionary *baseAttrs = @{
-            (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
-            (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
-            (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
-            (__bridge id)kCTLigatureAttributeName: ligatureNumber
-        };
-
-        NSMutableAttributedString *mutableStr = [[NSMutableAttributedString alloc]
-            initWithString:self.displayText attributes:baseAttrs];
-
-        NSUInteger len = self.displayText.length;
-        for (NSUInteger i = 0; i < len; i++) {
-            UniChar ch = [self.displayText characterAtIndex:i];
-            CGGlyph glyph;
-            CGFloat kernAdj = self.kernValue;
-
-            if (hasHdmx && CTFontGetGlyphsForCharacters(ctFont, &ch, &glyph, 1)) {
-                CGSize ctAdvance;
-                CTFontGetAdvancesForGlyphs(ctFont, kCTFontDefaultOrientation,
-                                           &glyph, &ctAdvance, 1);
-                uint8_t hdmxAdv = [self.bitmapRenderer hdmxAdvanceForGlyphID:glyph ppem:ppem];
-                if (hdmxAdv > 0) {
-                    kernAdj = (CGFloat)hdmxAdv - ctAdvance.width + self.kernValue;
-                }
-            }
-
-            [mutableStr addAttribute:(__bridge id)kCTKernAttributeName
-                               value:@(kernAdj)
-                               range:NSMakeRange(i, 1)];
-        }
-
-        attrStr = CFAttributedStringCreateCopy(NULL, (__bridge CFAttributedStringRef)mutableStr);
-    } else {
-        NSNumber *kernNumber = @(self.kernValue);
-        NSDictionary *attrs = @{
-            (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
-            (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
-            (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
-            (__bridge id)kCTKernAttributeName: kernNumber,
-            (__bridge id)kCTLigatureAttributeName: ligatureNumber
-        };
-
-        attrStr = CFAttributedStringCreate(NULL,
-            (__bridge CFStringRef)self.displayText, (__bridge CFDictionaryRef)attrs);
+    // Mode 0 (CoreText): always set kern attr (disables font auto-kerning when 0)
+    // Mode 1 (CT auto kern): only set kern attr when non-zero, preserving built-in kerning
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:@{
+        (__bridge id)kCTFontAttributeName: (__bridge id)ctFont,
+        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)ctFgColor,
+        (__bridge id)kCTParagraphStyleAttributeName: (__bridge id)paragraphStyle,
+        (__bridge id)kCTLigatureAttributeName: ligatureNumber
+    }];
+    if (self.renderMode == 0 || self.kernValue != 0.0) {
+        [attrs setObject:@(self.kernValue) forKey:(__bridge id)kCTKernAttributeName];
     }
 
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(NULL,
+        (__bridge CFStringRef)self.displayText, (__bridge CFDictionaryRef)attrs);
     CGColorRelease(ctFgColor);
 
     CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(attrStr);
@@ -648,6 +1011,152 @@ static void _resolveFontHintingSPI(void) {
     return image;
 }
 
+#pragma mark - Diagnostics
+
+- (void)updateDiagnostics {
+    if (!self.currentFont || !self.displayText || self.displayText.length == 0) {
+        self.diagnosticLabel.stringValue = @"";
+        return;
+    }
+
+    NSMutableString *diag = [NSMutableString string];
+
+    // Mode name
+    NSString *modeName = @"CoreText";
+    switch (self.renderMode) {
+        case 0: modeName = @"CoreText"; break;
+        case 1: modeName = @"CT (auto kern)"; break;
+        case 2: modeName = @"AppKit Layout"; break;
+        case 3: modeName = @"Bitmap Strikes"; break;
+        case 4: modeName = @"CT (screen adv)"; break;
+        case 5: modeName = @"CT (bdat adv)"; break;
+    }
+
+    // Font file path
+    CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)self.currentFont.fontName,
+                                            self.currentFont.pointSize, NULL);
+    NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
+    NSString *fontPath = fontURL.path ?: @"(unknown)";
+    [diag appendFormat:@"Mode: %@ | %@\n", modeName, fontPath];
+
+    // Get glyphs for the display text (up to first 15 characters)
+    NSInteger maxChars = MIN((NSInteger)self.displayText.length, 15);
+    UniChar *characters = malloc(sizeof(UniChar) * maxChars);
+    CGGlyph *glyphs = malloc(sizeof(CGGlyph) * maxChars);
+    [self.displayText getCharacters:characters range:NSMakeRange(0, maxChars)];
+    CTFontGetGlyphsForCharacters(ctFont, characters, glyphs, maxChars);
+
+    // CT advances (fractional, from outline metrics)
+    CGSize *advances = malloc(sizeof(CGSize) * maxChars);
+    CTFontGetAdvancesForGlyphs(ctFont, kCTFontOrientationHorizontal, glyphs, advances, maxChars);
+    [diag appendString:@"CT adv: "];
+    for (NSInteger i = 0; i < maxChars; i++) {
+        [diag appendFormat:@"%.1f ", advances[i].width];
+    }
+    [diag appendString:@"\n"];
+
+    // Screen font advances (integer, what NSTextView uses)
+    NSFont *screenFont = [self.currentFont screenFont];
+    [diag appendString:@"Scrn:   "];
+    if (screenFont) {
+        for (NSInteger i = 0; i < maxChars; i++) {
+            NSSize adv = [screenFont advancementForGlyph:(NSGlyph)glyphs[i]];
+            [diag appendFormat:@"%.0f ", adv.width];
+        }
+    } else {
+        [diag appendString:@"(no screen font)"];
+    }
+    [diag appendString:@"\n"];
+
+    // hdmx advances
+    NSInteger ppem = (NSInteger)round(self.currentFont.pointSize);
+    CFDataRef hdmxData = CTFontCopyTable(ctFont, 'hdmx', 0);
+    [diag appendString:@"hdmx:   "];
+    if (hdmxData) {
+        const uint8_t *bytes = CFDataGetBytePtr(hdmxData);
+        CFIndex length = CFDataGetLength(hdmxData);
+        if (length >= 8) {
+            int16_t numRecords = (int16_t)((bytes[2] << 8) | bytes[3]);
+            int32_t recordSize = (int32_t)((bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7]);
+            BOOL found = NO;
+            for (int16_t r = 0; r < numRecords; r++) {
+                CFIndex offset = 8 + r * recordSize;
+                if (offset + 2 > length) break;
+                uint8_t recPPEM = bytes[offset];
+                if (recPPEM == ppem) {
+                    found = YES;
+                    for (NSInteger i = 0; i < maxChars; i++) {
+                        CFIndex glyphOffset = offset + 2 + glyphs[i];
+                        if (glyphOffset < length) {
+                            [diag appendFormat:@"%d ", bytes[glyphOffset]];
+                        } else {
+                            [diag appendString:@"? "];
+                        }
+                    }
+                    break;
+                }
+            }
+            if (!found) [diag appendFormat:@"(no record for ppem %ld)", (long)ppem];
+        }
+        CFRelease(hdmxData);
+    } else {
+        [diag appendString:@"(no hdmx table)"];
+    }
+    [diag appendString:@"\n"];
+
+    // bdat advances (bitmap strike metrics — same on all OS versions)
+    // Lazy-init bitmap renderer from font URL
+    if (fontURL.path && (!self.bitmapRenderer || ![fontURL.path isEqualToString:self.bitmapRenderer.fontPath])) {
+        self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontURL.path];
+    }
+    [diag appendString:@"bdat:   "];
+    if (self.bitmapRenderer) {
+        for (NSInteger i = 0; i < maxChars; i++) {
+            uint8_t adv = [self.bitmapRenderer bdatAdvanceForCharacter:characters[i] ppem:ppem];
+            if (adv > 0) {
+                [diag appendFormat:@"%d ", adv];
+            } else {
+                [diag appendString:@"? "];
+            }
+        }
+    } else {
+        [diag appendString:@"(no bitmap data)"];
+    }
+    [diag appendString:@"\n"];
+
+    // NSLayoutManager glyph X positions (with usesScreenFonts)
+    NSMutableDictionary *lmAttrs = [NSMutableDictionary dictionary];
+    [lmAttrs setObject:self.currentFont forKey:NSFontAttributeName];
+    if (self.kernValue != 0.0) {
+        [lmAttrs setObject:@(self.kernValue) forKey:NSKernAttributeName];
+    }
+    NSTextStorage *ts = [[NSTextStorage alloc] initWithString:self.displayText attributes:lmAttrs];
+    NSLayoutManager *lm = [[NSLayoutManager alloc] init];
+    [lm setUsesScreenFonts:YES];
+    NSTextContainer *tc = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(10000, CGFLOAT_MAX)];
+    tc.lineFragmentPadding = 0;
+    [lm addTextContainer:tc];
+    [ts addLayoutManager:lm];
+    [lm ensureLayoutForTextContainer:tc];
+
+    NSRange glyphRange = [lm glyphRangeForTextContainer:tc];
+    NSInteger maxGlyphs = MIN((NSInteger)glyphRange.length, maxChars);
+    [diag appendString:@"LM X:   "];
+    for (NSInteger i = 0; i < maxGlyphs; i++) {
+        NSPoint loc = [lm locationForGlyphAtIndex:i];
+        NSRect lineRect = [lm lineFragmentRectForGlyphAtIndex:i effectiveRange:NULL];
+        CGFloat absX = lineRect.origin.x + loc.x;
+        [diag appendFormat:@"%.0f ", absX];
+    }
+
+    free(characters);
+    free(glyphs);
+    free(advances);
+    CFRelease(ctFont);
+
+    self.diagnosticLabel.stringValue = diag;
+}
+
 #pragma mark - Actions
 
 - (void)toggleEditing:(id)sender {
@@ -700,8 +1209,6 @@ static void _resolveFontHintingSPI(void) {
     self.subpixelPositioning = (self.subpixelPosCheckbox.state == NSOnState);
     self.subpixelQuantization = (self.subpixelQuantCheckbox.state == NSOnState);
     self.retinaEnabled = (self.retinaCheckbox.state == NSOnState);
-    self.useBitmapStrikes = (self.bitmapStrikesCheckbox.state == NSOnState);
-    self.useIntegerWidths = (self.integerWidthsCheckbox.state == NSOnState);
     [self renderText];
     [self saveSettings];
 }
@@ -710,6 +1217,12 @@ static void _resolveFontHintingSPI(void) {
     NSString *title = self.scalePopup.titleOfSelectedItem;
     NSInteger percent = [[title stringByReplacingOccurrencesOfString:@"%" withString:@""] integerValue];
     self.inspectorScale = percent / 100.0;
+    [self renderText];
+    [self saveSettings];
+}
+
+- (void)renderModeChanged:(id)sender {
+    self.renderMode = self.renderModePopup.indexOfSelectedItem;
     [self renderText];
     [self saveSettings];
 }
@@ -781,8 +1294,7 @@ static void _resolveFontHintingSPI(void) {
     [defaults setInteger:self.ligatureLevel forKey:@"ligatureLevel"];
     [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
     [defaults setDouble:self.kernValue forKey:@"kernValue"];
-    [defaults setBool:self.useBitmapStrikes forKey:@"useBitmapStrikes"];
-    [defaults setBool:self.useIntegerWidths forKey:@"useIntegerWidths"];
+    [defaults setInteger:self.renderMode forKey:@"renderMode"];
 
     NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
     [defaults setObject:bgData forKey:@"backgroundColor"];
@@ -860,14 +1372,10 @@ static void _resolveFontHintingSPI(void) {
         self.kernStepper.doubleValue = self.kernValue;
     }
 
-    if ([defaults objectForKey:@"useBitmapStrikes"]) {
-        self.useBitmapStrikes = [defaults boolForKey:@"useBitmapStrikes"];
-        self.bitmapStrikesCheckbox.state = self.useBitmapStrikes ? NSOnState : NSOffState;
-    }
-
-    if ([defaults objectForKey:@"useIntegerWidths"]) {
-        self.useIntegerWidths = [defaults boolForKey:@"useIntegerWidths"];
-        self.integerWidthsCheckbox.state = self.useIntegerWidths ? NSOnState : NSOffState;
+    if ([defaults objectForKey:@"renderMode"]) {
+        self.renderMode = [defaults integerForKey:@"renderMode"];
+        if (self.renderMode < 0 || self.renderMode > 5) self.renderMode = 0;
+        [self.renderModePopup selectItemAtIndex:self.renderMode];
     }
 
     NSData *bgData = [defaults objectForKey:@"backgroundColor"];

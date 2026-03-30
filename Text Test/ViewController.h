@@ -23,8 +23,7 @@
 @property (nonatomic, strong) NSButton *subpixelQuantCheckbox;
 @property (nonatomic, strong) NSButton *retinaCheckbox;
 @property (nonatomic, strong) NSPopUpButton *ligaturesPopup;
-@property (nonatomic, strong) NSButton *bitmapStrikesCheckbox;
-@property (nonatomic, strong) NSButton *integerWidthsCheckbox;
+@property (nonatomic, strong) NSPopUpButton *renderModePopup;
 @property (nonatomic, strong) NSPopUpButton *scalePopup;
 @property (nonatomic, strong) NSColorWell *backgroundColorWell;
 @property (nonatomic, strong) NSColorWell *foregroundColorWell;
@@ -46,8 +45,8 @@
 @property (nonatomic, assign) NSInteger ligatureLevel;
 @property (nonatomic, assign) CGFloat inspectorScale;
 @property (nonatomic, assign) CGFloat kernValue;
-@property (nonatomic, assign) BOOL useBitmapStrikes;
-@property (nonatomic, assign) BOOL useIntegerWidths;
+@property (nonatomic, assign) NSInteger renderMode; // 0-5: CoreText, CT(auto kern), AppKit Layout, Bitmap Strikes, CT(screen adv), CT(bdat adv)
 @property (nonatomic, strong) BitmapFontRenderer *bitmapRenderer;
+@property (nonatomic, strong) NSTextField *diagnosticLabel;
 
 @end

@@ -380,6 +380,21 @@ static int8_t readS8(const uint8_t *p) {
     return NO;
 }
 
+- (uint8_t)bdatAdvanceForCharacter:(unichar)ch ppem:(NSInteger)ppem {
+    uint32_t glyphID = [self glyphIDForCharacter:(uint32_t)ch];
+    if (glyphID == 0 && ch != 0) return 0;
+
+    NSInteger si = [self strikeIndexForPPEM:ppem];
+    if (si < 0 || _strikes[si].ppem != ppem) return 0;
+
+    BigGlyphMetrics metrics;
+    uint32_t dataSize;
+    const uint8_t *data = [self bitmapForGlyph:glyphID strikeIndex:si
+                                       metrics:&metrics dataSize:&dataSize];
+    if (!data) return 0;
+    return metrics.horiAdvance;
+}
+
 - (NSInteger)nearestPPEM:(NSInteger)requestedPPEM {
     if (_strikeCount == 0) return 0;
 

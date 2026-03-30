@@ -21,12 +21,12 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification {
     NSUInteger styleMask = NSTitledWindowMask | NSClosableWindowMask |
                            NSMiniaturizableWindowMask | NSResizableWindowMask;
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 350, 450)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 350, 550)
                                               styleMask:styleMask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
     [self.window setTitle:@"Text Test"];
-    [self.window setMinSize:NSMakeSize(300, 500)];
+    [self.window setMinSize:NSMakeSize(300, 600)];
     [self.window center];
     [self.window setFrameAutosaveName:@"TextTestMainWindow"];
 
