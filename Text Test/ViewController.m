@@ -1143,6 +1143,12 @@ static void _resolveFontHintingSPI(void) {
     NSInteger actualPPEM = [self.bitmapRenderer nearestPPEM:ppem];
     if (actualPPEM != ppem) return nil;
 
+    // Floor baseWidth to integer so bitmap pixel dimensions match NSImage point size exactly.
+    // Without this, fractional widths cause AppKit to scale the bitmap slightly during display,
+    // producing visible jitter when the window is resized.
+    baseWidth = floor(baseWidth);
+    contentWidth = baseWidth - textInset * 2;
+
     // Get line metrics from the bitmap strike
     CGFloat strikeAscender, strikeDescender;
     [self.bitmapRenderer getMetricsForPPEM:ppem ascender:&strikeAscender descender:&strikeDescender];
