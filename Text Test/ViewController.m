@@ -1139,9 +1139,16 @@ static void _resolveFontHintingSPI(void) {
     }
     if (!self.bitmapRenderer) return nil;
 
-    NSInteger ppem = 12;
+    NSInteger ppem = (NSInteger)round(font.pointSize);
     NSInteger actualPPEM = [self.bitmapRenderer nearestPPEM:ppem];
-    if (actualPPEM != ppem) return nil;
+    if (actualPPEM != ppem) {
+        // No exact bitmap strike for this size — fall back to CoreText
+        return [self renderCoreTextWithBaseWidth:baseWidth
+                                       textInset:textInset
+                                    contentWidth:contentWidth
+                                       textWidth:outTextWidth
+                                      textHeight:outTextHeight];
+    }
 
     // Floor baseWidth to integer so bitmap pixel dimensions match NSImage point size exactly.
     // Without this, fractional widths cause AppKit to scale the bitmap slightly during display,
@@ -1698,12 +1705,18 @@ static void _resolveFontHintingSPI(void) {
         [diag appendFormat:@"BFR:    %@\n", [self.bitmapRenderer diagnosticInfoForPPEM:ppem]];
     }
 
-    // OS9 mode diagnostic: show atlas-based rendering info
-    if (self.renderMode == 6) {
-        [diag appendFormat:@"OS9:    atlas 4x  asc=%.0f desc=%.0f lh=%.0f\n",
-         ceil(CTFontGetAscent(ctFont)),
-         ceil(CTFontGetDescent(ctFont)),
-         ceil(CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont))];
+    // OS9 mode diagnostic: show bitmap strike info for current ppem
+    if (self.renderMode == 6 && self.bitmapRenderer) {
+        NSInteger os9ppem = (NSInteger)round(self.currentFont.pointSize);
+        NSInteger os9actual = [self.bitmapRenderer nearestPPEM:os9ppem];
+        uint8_t bd = [self.bitmapRenderer bitDepthForPPEM:os9actual];
+        if (os9actual == os9ppem) {
+            [diag appendFormat:@"OS9:    ppem=%ld bitDepth=%d (bitmap strike)\n",
+             (long)os9ppem, bd];
+        } else {
+            [diag appendFormat:@"OS9:    ppem=%ld (no strike, fallback to CoreText)\n",
+             (long)os9ppem];
+        }
     }
 
     // NSLayoutManager glyph X positions (with usesScreenFonts)
