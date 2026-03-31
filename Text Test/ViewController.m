@@ -132,8 +132,46 @@ static void _resolveFontHintingSPI(void) {
     uint16_t numTypesMinusOne = readBE16(bytes + typeListAbs);
     uint16_t numTypes = numTypesMinusOne + 1;
 
-    // First pass: look for NFNT/FONT resources
-    // Second pass: look for sfnt resource and parse bloc/bdat inside it
+    // Preliminary pass: find FOND resource and build resID→pointSize mapping for Regular style.
+    // This filters out Bold/Italic NFNT resources and provides correct ppem values.
+    NSMutableDictionary *fondResIDtoPPEM = nil;  // @(resID) → @(pointSize)
+    for (uint16_t t = 0; t < numTypes; t++) {
+        uint32_t typeEntryOff = typeListAbs + 2 + t * 8;
+        if (typeEntryOff + 8 > length) break;
+        uint32_t typeCode = readBE32(bytes + typeEntryOff);
+        if (typeCode != 'FOND') continue;
+        uint16_t refListOffset = readBE16(bytes + typeEntryOff + 6);
+        uint32_t refListAbs = typeListAbs + refListOffset;
+        if (refListAbs + 12 <= length) {
+            uint32_t resDataOff = ((uint32_t)bytes[refListAbs + 5] << 16) |
+                                  ((uint32_t)bytes[refListAbs + 6] << 8) |
+                                  (uint32_t)bytes[refListAbs + 7];
+            uint32_t resAbsOff = dataOffset + resDataOff;
+            if (resAbsOff + 4 <= length) {
+                uint32_t resLength = readBE32(bytes + resAbsOff);
+                uint32_t fondStart = resAbsOff + 4;
+                if (fondStart + 54 <= length && resLength >= 54) {
+                    const uint8_t *fond = bytes + fondStart;
+                    uint16_t numAssoc = readBE16(fond + 52) + 1;
+                    fondResIDtoPPEM = [NSMutableDictionary dictionary];
+                    for (uint16_t a = 0; a < numAssoc; a++) {
+                        uint32_t entryOff = 54 + a * 6;
+                        if (entryOff + 6 > resLength) break;
+                        uint16_t pointSize = readBE16(fond + entryOff);
+                        uint16_t styleCode = readBE16(fond + entryOff + 2);
+                        uint16_t fontResID = readBE16(fond + entryOff + 4);
+                        if (styleCode == 0 && pointSize > 0) {
+                            [fondResIDtoPPEM setObject:@(pointSize) forKey:@(fontResID)];
+                        }
+                    }
+                }
+            }
+        }
+        break;
+    }
+
+    // Main pass: look for NFNT/FONT resources (filtered by FOND),
+    // then sfnt resource for bloc/bdat fallback
     const uint8_t *sfntData = NULL;
     uint32_t sfntLength = 0;
 
@@ -158,8 +196,14 @@ static void _resolveFontHintingSPI(void) {
                                       ((uint32_t)bytes[refOff + 6] << 8) |
                                       (uint32_t)bytes[refOff + 7];
 
-                NSInteger resPPEM = resID % 128;
-                if (resPPEM != ppem) continue;
+                // Use FOND pointSize for filtering; skip non-Regular or wrong-ppem resources
+                if (fondResIDtoPPEM) {
+                    NSNumber *ppemNum = [fondResIDtoPPEM objectForKey:@(resID)];
+                    if (!ppemNum || ppemNum.integerValue != ppem) continue;
+                } else {
+                    NSInteger resPPEM = resID % 128;
+                    if (resPPEM != ppem) continue;
+                }
 
                 uint32_t resAbsOff = dataOffset + resDataOff;
                 if (resAbsOff + 4 > length) continue;
@@ -172,7 +216,8 @@ static void _resolveFontHintingSPI(void) {
                 uint16_t lastChar = readBE16(nfnt + 4);
                 uint16_t oWTLoc = readBE16(nfnt + 16);
 
-                uint32_t widthTableByteOff = (uint32_t)oWTLoc * 2;
+                // oWTLoc is a word offset FROM ITSELF (byte 16 in NFNT resource)
+                uint32_t widthTableByteOff = 16 + (uint32_t)oWTLoc * 2;
                 uint32_t numEntries = lastChar - firstChar + 2;
                 if (widthTableByteOff + numEntries * 2 > resLength) continue;
 
@@ -1442,6 +1487,11 @@ static void _resolveFontHintingSPI(void) {
     if (blocData) CFRelease(blocData);
     if (bdatTableData) CFRelease(bdatTableData);
     [diag appendString:@"\n"];
+
+    // BitmapFontRenderer diagnostic
+    if (self.bitmapRenderer) {
+        [diag appendFormat:@"BFR:    %@\n", [self.bitmapRenderer diagnosticInfoForPPEM:ppem]];
+    }
 
     // NSLayoutManager glyph X positions (with usesScreenFonts)
     NSMutableDictionary *lmAttrs = [NSMutableDictionary dictionary];

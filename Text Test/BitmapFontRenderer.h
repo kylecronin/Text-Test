@@ -47,4 +47,10 @@
 /// Returns 0 if no bitmap strike exists for this character/ppem.
 - (uint8_t)bdatAdvanceForCharacter:(unichar)ch ppem:(NSInteger)ppem;
 
+/// Whether this renderer is using NFNT resources (vs. bloc/bdat TrueType strikes).
+@property (nonatomic, readonly) BOOL usesNFNT;
+
+/// Diagnostic string showing available strikes and data source info.
+- (NSString *)diagnosticInfoForPPEM:(NSInteger)ppem;
+
 @end
