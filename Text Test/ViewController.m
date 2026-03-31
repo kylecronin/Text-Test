@@ -344,8 +344,6 @@ static void _resolveFontHintingSPI(void) {
     self.retinaEnabled = YES;
     self.ligatureLevel = 1;
     self.inspectorScale = 1.0;
-    self.os9AdvanceMode = 0; // screen font
-    self.os9Oversample = 4;  // 4x4 supersampling
     self.isEditing = NO;
 
     [self buildUI];
@@ -632,40 +630,6 @@ static void _resolveFontHintingSPI(void) {
     self.scalePopup.action = @selector(scaleChanged:);
     [container addSubview:self.scalePopup];
 
-    // --- OS9 Options (advance mode + oversample factor) ---
-    y -= (rowHeight + spacing);
-    NSTextField *os9Label = [self makeLabelWithString:@"OS9:"];
-    os9Label.frame = NSMakeRect(0, y, labelWidth, rowHeight);
-    [container addSubview:os9Label];
-
-    self.os9AdvancePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 110, rowHeight) pullsDown:NO];
-    [self.os9AdvancePopup addItemWithTitle:@"Screen Adv"];
-    [self.os9AdvancePopup addItemWithTitle:@"Round(CT)"];
-    [self.os9AdvancePopup addItemWithTitle:@"Floor(CT)"];
-    [self.os9AdvancePopup addItemWithTitle:@"Ceil(CT)"];
-    self.os9AdvancePopup.target = self;
-    self.os9AdvancePopup.action = @selector(os9OptionChanged:);
-    [container addSubview:self.os9AdvancePopup];
-
-    NSTextField *osLabel = [self makeLabelWithString:@"x"];
-    osLabel.frame = NSMakeRect(labelWidth + 115, y, 12, rowHeight);
-    [container addSubview:osLabel];
-
-    self.os9OversampleField = [[NSTextField alloc] initWithFrame:NSMakeRect(labelWidth + 127, y, 30, rowHeight)];
-    self.os9OversampleField.integerValue = 4;
-    self.os9OversampleField.target = self;
-    self.os9OversampleField.action = @selector(os9OptionChanged:);
-    [container addSubview:self.os9OversampleField];
-
-    self.os9OversampleStepper = [[NSStepper alloc] initWithFrame:NSMakeRect(labelWidth + 159, y, 19, rowHeight)];
-    self.os9OversampleStepper.minValue = 2;
-    self.os9OversampleStepper.maxValue = 8;
-    self.os9OversampleStepper.integerValue = 4;
-    self.os9OversampleStepper.increment = 1;
-    self.os9OversampleStepper.valueWraps = NO;
-    self.os9OversampleStepper.target = self;
-    self.os9OversampleStepper.action = @selector(os9OversampleStepperChanged:);
-    [container addSubview:self.os9OversampleStepper];
 }
 
 #pragma mark - Font Management
@@ -1717,29 +1681,12 @@ static void _resolveFontHintingSPI(void) {
         [diag appendFormat:@"BFR:    %@\n", [self.bitmapRenderer diagnosticInfoForPPEM:ppem]];
     }
 
-    // OS9 mode diagnostic: show which advances are being used
+    // OS9 mode diagnostic: show atlas-based rendering info
     if (self.renderMode == 6) {
-        NSString *advModeName = @"Screen";
-        switch (self.os9AdvanceMode) {
-            case 1: advModeName = @"Round(CT)"; break;
-            case 2: advModeName = @"Floor(CT)"; break;
-            case 3: advModeName = @"Ceil(CT)"; break;
-        }
-        // Check for TrueType hinting tables
-        CFDataRef fpgm = CTFontCopyTable(ctFont, 'fpgm', 0);
-        CFDataRef prep = CTFontCopyTable(ctFont, 'prep', 0);
-        CFDataRef cvt = CTFontCopyTable(ctFont, 'cvt ', 0);
-        NSString *hintInfo = [NSString stringWithFormat:@"fpgm=%@ prep=%@ cvt=%@",
-            fpgm ? @"Y" : @"N", prep ? @"Y" : @"N", cvt ? @"Y" : @"N"];
-        if (fpgm) CFRelease(fpgm);
-        if (prep) CFRelease(prep);
-        if (cvt) CFRelease(cvt);
-        [diag appendFormat:@"OS9:    %@  %ldx  asc=%.0f desc=%.0f lh=%.0f  %@\n",
-         advModeName, (long)self.os9Oversample,
+        [diag appendFormat:@"OS9:    atlas 4x  asc=%.0f desc=%.0f lh=%.0f\n",
          ceil(CTFontGetAscent(ctFont)),
          ceil(CTFontGetDescent(ctFont)),
-         ceil(CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont)),
-         hintInfo];
+         ceil(CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont))];
     }
 
     // NSLayoutManager glyph X positions (with usesScreenFonts)
@@ -1886,23 +1833,6 @@ static void _resolveFontHintingSPI(void) {
     [self saveSettings];
 }
 
-- (void)os9OptionChanged:(id)sender {
-    self.os9AdvanceMode = self.os9AdvancePopup.indexOfSelectedItem;
-    self.os9Oversample = self.os9OversampleField.integerValue;
-    if (self.os9Oversample < 2) self.os9Oversample = 2;
-    if (self.os9Oversample > 8) self.os9Oversample = 8;
-    self.os9OversampleStepper.integerValue = self.os9Oversample;
-    [self renderText];
-    [self saveSettings];
-}
-
-- (void)os9OversampleStepperChanged:(id)sender {
-    self.os9Oversample = self.os9OversampleStepper.integerValue;
-    self.os9OversampleField.integerValue = self.os9Oversample;
-    [self renderText];
-    [self saveSettings];
-}
-
 #pragma mark - Resize
 
 - (void)scrollViewResized:(NSNotification *)notification {
@@ -1930,9 +1860,6 @@ static void _resolveFontHintingSPI(void) {
     [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
     [defaults setDouble:self.kernValue forKey:@"kernValue"];
     [defaults setInteger:self.renderMode forKey:@"renderMode"];
-    [defaults setInteger:self.os9AdvanceMode forKey:@"os9AdvanceMode"];
-    [defaults setInteger:self.os9Oversample forKey:@"os9Oversample"];
-
     NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
     [defaults setObject:bgData forKey:@"backgroundColor"];
     NSData *fgData = [NSArchiver archivedDataWithRootObject:self.textForegroundColor];
@@ -2013,19 +1940,6 @@ static void _resolveFontHintingSPI(void) {
         self.renderMode = [defaults integerForKey:@"renderMode"];
         if (self.renderMode < 0 || self.renderMode > 6) self.renderMode = 0;
         [self.renderModePopup selectItemAtIndex:self.renderMode];
-    }
-
-    if ([defaults objectForKey:@"os9AdvanceMode"]) {
-        self.os9AdvanceMode = [defaults integerForKey:@"os9AdvanceMode"];
-        if (self.os9AdvanceMode < 0 || self.os9AdvanceMode > 3) self.os9AdvanceMode = 0;
-        [self.os9AdvancePopup selectItemAtIndex:self.os9AdvanceMode];
-    }
-
-    if ([defaults objectForKey:@"os9Oversample"]) {
-        self.os9Oversample = [defaults integerForKey:@"os9Oversample"];
-        if (self.os9Oversample < 2 || self.os9Oversample > 8) self.os9Oversample = 4;
-        self.os9OversampleField.integerValue = self.os9Oversample;
-        self.os9OversampleStepper.integerValue = self.os9Oversample;
     }
 
     NSData *bgData = [defaults objectForKey:@"backgroundColor"];

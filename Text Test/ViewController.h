@@ -29,10 +29,6 @@
 @property (nonatomic, strong) NSColorWell *foregroundColorWell;
 @property (nonatomic, strong) NSTextField *kernField;
 @property (nonatomic, strong) NSStepper *kernStepper;
-@property (nonatomic, strong) NSPopUpButton *os9AdvancePopup;
-@property (nonatomic, strong) NSTextField *os9OversampleField;
-@property (nonatomic, strong) NSStepper *os9OversampleStepper;
-
 // State
 @property (nonatomic, copy) NSString *displayText;
 @property (nonatomic, strong) NSFont *currentFont;
@@ -49,8 +45,6 @@
 @property (nonatomic, assign) CGFloat inspectorScale;
 @property (nonatomic, assign) CGFloat kernValue;
 @property (nonatomic, assign) NSInteger renderMode; // 0-6: CoreText, CT(auto kern), AppKit Layout, Bitmap Strikes, CT(screen adv), CT(bdat adv), OS9 Antialias
-@property (nonatomic, assign) NSInteger os9AdvanceMode; // 0=screen font, 1=round(CT), 2=floor(CT), 3=ceil(CT)
-@property (nonatomic, assign) NSInteger os9Oversample;  // 2, 3, 4, etc.
 @property (nonatomic, strong) BitmapFontRenderer *bitmapRenderer;
 @property (nonatomic, strong) NSTextField *diagnosticLabel;
 
