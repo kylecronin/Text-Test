@@ -9,6 +9,9 @@
 /* Begin PBXBuildFile section */
 		272F7D092F7A06DF00270DEF /* TextRenderView.m in Sources */ = {isa = PBXBuildFile; fileRef = 272F7D082F7A06DF00270DEF /* TextRenderView.m */; };
 		272F7D0E2F7AA6F000270DEF /* BitmapFontRenderer.m in Sources */ = {isa = PBXBuildFile; fileRef = 272F7D0D2F7AA6F000270DEF /* BitmapFontRenderer.m */; };
+		272F7D142F7BF7D600270DEF /* Charcoal.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 272F7D132F7BF7D600270DEF /* Charcoal.ttf */; };
+		272F7D162F7C443400270DEF /* Charcoal in Resources */ = {isa = PBXBuildFile; fileRef = 272F7D152F7C443400270DEF /* Charcoal */; };
+		272F7D182F7C45CF00270DEF /* CharcoalOS9.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 272F7D172F7C45CF00270DEF /* CharcoalOS9.ttf */; };
 		27CB9E872F79ED970078478C /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 27CB9E862F79ED970078478C /* AppDelegate.m */; };
 		27CB9E892F79ED980078478C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 27CB9E882F79ED980078478C /* Assets.xcassets */; };
 		27CB9E8F2F79ED980078478C /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 27CB9E8E2F79ED980078478C /* main.m */; };
@@ -20,6 +23,9 @@
 		272F7D082F7A06DF00270DEF /* TextRenderView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TextRenderView.m; sourceTree = "<group>"; };
 		272F7D0C2F7AA6A400270DEF /* BitmapFontRenderer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BitmapFontRenderer.h; sourceTree = "<group>"; };
 		272F7D0D2F7AA6F000270DEF /* BitmapFontRenderer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = BitmapFontRenderer.m; sourceTree = "<group>"; };
+		272F7D132F7BF7D600270DEF /* Charcoal.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Charcoal.ttf; sourceTree = "<group>"; };
+		272F7D152F7C443400270DEF /* Charcoal */ = {isa = PBXFileReference; lastKnownFileType = text; path = Charcoal; sourceTree = "<group>"; };
+		272F7D172F7C45CF00270DEF /* CharcoalOS9.ttf */ = {isa = PBXFileReference; lastKnownFileType = text; path = CharcoalOS9.ttf; sourceTree = "<group>"; };
 		27CB9E822F79ED970078478C /* Text Test.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Text Test.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		27CB9E852F79ED970078478C /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		27CB9E862F79ED970078478C /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
@@ -61,6 +67,8 @@
 		27CB9E842F79ED970078478C /* Text Test */ = {
 			isa = PBXGroup;
 			children = (
+				272F7D132F7BF7D600270DEF /* Charcoal.ttf */,
+				272F7D152F7C443400270DEF /* Charcoal */,
 				27CB9E852F79ED970078478C /* AppDelegate.h */,
 				27CB9E862F79ED970078478C /* AppDelegate.m */,
 				27CB9E882F79ED980078478C /* Assets.xcassets */,
@@ -73,6 +81,7 @@
 				272F7D082F7A06DF00270DEF /* TextRenderView.m */,
 				272F7D0C2F7AA6A400270DEF /* BitmapFontRenderer.h */,
 				272F7D0D2F7AA6F000270DEF /* BitmapFontRenderer.m */,
+				272F7D172F7C45CF00270DEF /* CharcoalOS9.ttf */,
 			);
 			path = "Text Test";
 			sourceTree = "<group>";
@@ -134,7 +143,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				272F7D162F7C443400270DEF /* Charcoal in Resources */,
 				27CB9E892F79ED980078478C /* Assets.xcassets in Resources */,
+				272F7D142F7BF7D600270DEF /* Charcoal.ttf in Resources */,
+				272F7D182F7C45CF00270DEF /* CharcoalOS9.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,6 +1,7 @@
 #import "ViewController.h"
 #import "TextRenderView.h"
 #import "BitmapFontRenderer.h"
+#import "OS9GlyphAtlas.h"
 #import <CoreText/CoreText.h>
 #import <dlfcn.h>
 
@@ -329,7 +330,7 @@ static void _resolveFontHintingSPI(void) {
 #pragma mark - View Lifecycle
 
 - (void)loadView {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 550)];
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 350, 700)];
 
     // Default state
     self.displayText = @"The quick brown fox jumps over the lazy dog.";
@@ -343,6 +344,8 @@ static void _resolveFontHintingSPI(void) {
     self.retinaEnabled = YES;
     self.ligatureLevel = 1;
     self.inspectorScale = 1.0;
+    self.os9AdvanceMode = 0; // screen font
+    self.os9Oversample = 4;  // 4x4 supersampling
     self.isEditing = NO;
 
     [self buildUI];
@@ -375,7 +378,7 @@ static void _resolveFontHintingSPI(void) {
     // Build controls first to know their height
     CGFloat rowHeight = 26;
     CGFloat spacing = 8;
-    CGFloat controlsHeight = 11 * rowHeight + 10 * spacing;
+    CGFloat controlsHeight = 12 * rowHeight + 11 * spacing;
 
     // --- Controls container (bottom, fixed height) ---
     NSView *controlsContainer = [[NSView alloc] initWithFrame:NSMakeRect(
@@ -384,7 +387,7 @@ static void _resolveFontHintingSPI(void) {
     [self.view addSubview:controlsContainer];
 
     // --- Diagnostic label (between controls and scroll view) ---
-    CGFloat diagHeight = 100;
+    CGFloat diagHeight = 140;
     CGFloat diagY = margin + controlsHeight + controlsSpacing;
     self.diagnosticLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(
         margin, diagY, viewWidth - margin * 2, diagHeight)];
@@ -605,6 +608,7 @@ static void _resolveFontHintingSPI(void) {
     [self.renderModePopup addItemWithTitle:@"Bitmap Strikes"];
     [self.renderModePopup addItemWithTitle:@"CT (screen adv)"];
     [self.renderModePopup addItemWithTitle:@"CT (bdat adv)"];
+    [self.renderModePopup addItemWithTitle:@"OS9 Antialias"];
     [self.renderModePopup selectItemAtIndex:0];
     self.renderModePopup.target = self;
     self.renderModePopup.action = @selector(renderModeChanged:);
@@ -627,6 +631,41 @@ static void _resolveFontHintingSPI(void) {
     self.scalePopup.target = self;
     self.scalePopup.action = @selector(scaleChanged:);
     [container addSubview:self.scalePopup];
+
+    // --- OS9 Options (advance mode + oversample factor) ---
+    y -= (rowHeight + spacing);
+    NSTextField *os9Label = [self makeLabelWithString:@"OS9:"];
+    os9Label.frame = NSMakeRect(0, y, labelWidth, rowHeight);
+    [container addSubview:os9Label];
+
+    self.os9AdvancePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(labelWidth, y, 110, rowHeight) pullsDown:NO];
+    [self.os9AdvancePopup addItemWithTitle:@"Screen Adv"];
+    [self.os9AdvancePopup addItemWithTitle:@"Round(CT)"];
+    [self.os9AdvancePopup addItemWithTitle:@"Floor(CT)"];
+    [self.os9AdvancePopup addItemWithTitle:@"Ceil(CT)"];
+    self.os9AdvancePopup.target = self;
+    self.os9AdvancePopup.action = @selector(os9OptionChanged:);
+    [container addSubview:self.os9AdvancePopup];
+
+    NSTextField *osLabel = [self makeLabelWithString:@"x"];
+    osLabel.frame = NSMakeRect(labelWidth + 115, y, 12, rowHeight);
+    [container addSubview:osLabel];
+
+    self.os9OversampleField = [[NSTextField alloc] initWithFrame:NSMakeRect(labelWidth + 127, y, 30, rowHeight)];
+    self.os9OversampleField.integerValue = 4;
+    self.os9OversampleField.target = self;
+    self.os9OversampleField.action = @selector(os9OptionChanged:);
+    [container addSubview:self.os9OversampleField];
+
+    self.os9OversampleStepper = [[NSStepper alloc] initWithFrame:NSMakeRect(labelWidth + 159, y, 19, rowHeight)];
+    self.os9OversampleStepper.minValue = 2;
+    self.os9OversampleStepper.maxValue = 8;
+    self.os9OversampleStepper.integerValue = 4;
+    self.os9OversampleStepper.increment = 1;
+    self.os9OversampleStepper.valueWraps = NO;
+    self.os9OversampleStepper.target = self;
+    self.os9OversampleStepper.action = @selector(os9OversampleStepperChanged:);
+    [container addSubview:self.os9OversampleStepper];
 }
 
 #pragma mark - Font Management
@@ -705,6 +744,13 @@ static void _resolveFontHintingSPI(void) {
                                              contentWidth:contentWidth
                                                 textWidth:&textWidth
                                                textHeight:&textHeight];
+            break;
+        case 6: // OS9 Antialias
+            image = [self renderOS9AntialiasWithBaseWidth:baseWidth
+                                               textInset:textInset
+                                            contentWidth:contentWidth
+                                               textWidth:&textWidth
+                                              textHeight:&textHeight];
             break;
         default:
             image = [self renderCoreTextWithBaseWidth:baseWidth
@@ -1106,6 +1152,183 @@ static void _resolveFontHintingSPI(void) {
     return image;
 }
 
+/// Mac OS 9 antialiased text rendering using pre-rendered FreeType glyph atlas.
+/// The atlas was generated with the true Mac OS 9 algorithm: TrueType hinting at 12ppem,
+/// mono rasterization at 4x, NxN box-filter downsample. This produces crisp H/V stems
+/// because hinting snaps outlines to the 1x pixel grid before oversampled rasterization.
+- (NSImage *)renderOS9AntialiasWithBaseWidth:(CGFloat)baseWidth
+                                    textInset:(CGFloat)textInset
+                                 contentWidth:(CGFloat)contentWidth
+                                    textWidth:(CGFloat *)outTextWidth
+                                   textHeight:(CGFloat *)outTextHeight {
+    // Atlas metrics from FreeType: ascender=12, descender=3, height=16 (Charcoal OS9 at 12ppem)
+    NSInteger ascender = 12;
+    NSInteger lineHeight = 16;
+
+    // Compute positions with line wrapping using atlas advances
+    NSInteger charCount = (NSInteger)self.displayText.length;
+    UniChar *characters = malloc(sizeof(UniChar) * charCount);
+    [self.displayText getCharacters:characters range:NSMakeRange(0, charCount)];
+
+    CGFloat *xPositions = malloc(sizeof(CGFloat) * charCount);
+    NSInteger *lineNumbers = malloc(sizeof(NSInteger) * charCount);
+    CGFloat curX = 0;
+    NSInteger curLine = 0;
+    NSInteger lineCount = 1;
+
+    for (NSInteger i = 0; i < charCount; i++) {
+        UniChar ch = characters[i];
+        if (ch == '\n' || ch == '\r') {
+            xPositions[i] = curX;
+            lineNumbers[i] = curLine;
+            curX = 0;
+            curLine++;
+            lineCount++;
+            if (ch == '\r' && i + 1 < charCount && characters[i + 1] == '\n') {
+                i++;
+                xPositions[i] = 0;
+                lineNumbers[i] = curLine;
+            }
+            continue;
+        }
+
+        // Look up advance from atlas
+        NSInteger advance = 0;
+        if (ch >= OS9_ATLAS_FIRST_CHAR && ch <= OS9_ATLAS_LAST_CHAR) {
+            const OS9GlyphInfo *glyph = &os9_atlas_glyphs[ch - OS9_ATLAS_FIRST_CHAR];
+            advance = glyph->advance;
+        }
+        if (self.kernValue != 0.0) advance += (NSInteger)self.kernValue;
+
+        // Word wrap
+        if (contentWidth > 0 && curX + advance > contentWidth && curX > 0) {
+            curX = 0;
+            curLine++;
+            lineCount++;
+        }
+
+        xPositions[i] = curX;
+        lineNumbers[i] = curLine;
+        curX += advance;
+    }
+
+    // 1x output dimensions
+    CGFloat textWidth = baseWidth;
+    CGFloat textHeight = lineCount * lineHeight + textInset * 2;
+    if (textHeight < 40) textHeight = 40;
+    *outTextWidth = textWidth;
+    *outTextHeight = textHeight;
+
+    NSInteger width1x = (NSInteger)ceil(textWidth);
+    NSInteger height1x = (NSInteger)ceil(textHeight);
+
+    // Create 1x output bitmap
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx1x = CGBitmapContextCreate(NULL, width1x, height1x, 8, 0,
+        colorSpace, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(colorSpace);
+
+    if (!ctx1x) {
+        free(characters); free(xPositions); free(lineNumbers);
+        return nil;
+    }
+
+    uint8_t *data1x = (uint8_t *)CGBitmapContextGetData(ctx1x);
+    size_t bpr1x = CGBitmapContextGetBytesPerRow(ctx1x);
+
+    // Fill with background color
+    NSColor *bgRGB = [self.textBackgroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    NSColor *fgRGB = [self.textForegroundColor colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    int bgR = (int)(bgRGB.redComponent * 255 + 0.5);
+    int bgG = (int)(bgRGB.greenComponent * 255 + 0.5);
+    int bgB = (int)(bgRGB.blueComponent * 255 + 0.5);
+    int fgR = (int)(fgRGB.redComponent * 255 + 0.5);
+    int fgG = (int)(fgRGB.greenComponent * 255 + 0.5);
+    int fgB = (int)(fgRGB.blueComponent * 255 + 0.5);
+
+    for (NSInteger y = 0; y < height1x; y++) {
+        for (NSInteger x = 0; x < width1x; x++) {
+            uint8_t *out = data1x + y * bpr1x + x * 4;
+            out[0] = bgB; // BGRA byte order
+            out[1] = bgG;
+            out[2] = bgR;
+            out[3] = 255;
+        }
+    }
+
+    // Alpha buffer tracks max foreground alpha per pixel (for overlap handling)
+    uint8_t *alphaMap = calloc(width1x * height1x, sizeof(uint8_t));
+
+    // Blit each glyph from the atlas
+    for (NSInteger i = 0; i < charCount; i++) {
+        UniChar ch = characters[i];
+        if (ch == '\n' || ch == '\r') continue;
+        if (ch < OS9_ATLAS_FIRST_CHAR || ch > OS9_ATLAS_LAST_CHAR) continue;
+
+        const OS9GlyphInfo *glyph = &os9_atlas_glyphs[ch - OS9_ATLAS_FIRST_CHAR];
+        if (glyph->width == 0 || glyph->height == 0) continue;
+
+        NSInteger glyphX = (NSInteger)(textInset + xPositions[i]) + glyph->bearing_x;
+        // Bitmap data is stored top-to-bottom (y=0 = top of image).
+        // Baseline for this line in memory (top-down) coordinates:
+        NSInteger baselineY = (NSInteger)textInset + ascender + lineNumbers[i] * lineHeight;
+        // Glyph top is bearing_y pixels above baseline:
+        NSInteger glyphTopY = baselineY - glyph->bearing_y;
+
+        const uint8_t *pixels = &os9_atlas_pixels[glyph->pixel_offset];
+
+        for (NSInteger gy = 0; gy < glyph->height; gy++) {
+            // Atlas pixel row 0 = top of glyph, gy increases downward
+            NSInteger outY = glyphTopY + gy;
+            if (outY < 0 || outY >= height1x) continue;
+
+            for (NSInteger gx = 0; gx < glyph->width; gx++) {
+                NSInteger outX = glyphX + gx;
+                if (outX < 0 || outX >= width1x) continue;
+
+                uint8_t alpha = pixels[gy * glyph->width + gx];
+                if (alpha == 0) continue;
+
+                // Max blending: only write if this pixel is more foreground
+                // than what's already there. Prevents later glyphs with negative
+                // bearings from erasing earlier glyphs' stem pixels.
+                NSInteger alphaIdx = outY * width1x + outX;
+                if (alpha <= alphaMap[alphaIdx]) continue;
+                alphaMap[alphaIdx] = alpha;
+
+                uint8_t *out = data1x + outY * bpr1x + outX * 4;
+                if (alpha == 255) {
+                    out[0] = fgB;
+                    out[1] = fgG;
+                    out[2] = fgR;
+                } else {
+                    // Blend: output = bg * (1-a) + fg * a
+                    int a = alpha;
+                    int ia = 255 - alpha;
+                    out[0] = (uint8_t)((bgB * ia + fgB * a + 127) / 255);
+                    out[1] = (uint8_t)((bgG * ia + fgG * a + 127) / 255);
+                    out[2] = (uint8_t)((bgR * ia + fgR * a + 127) / 255);
+                }
+                out[3] = 255;
+            }
+        }
+    }
+
+    free(alphaMap);
+
+    CGImageRef cgImage = CGBitmapContextCreateImage(ctx1x);
+    CGContextRelease(ctx1x);
+
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:NSMakeSize(textWidth, textHeight)];
+    CGImageRelease(cgImage);
+
+    free(characters);
+    free(xPositions);
+    free(lineNumbers);
+
+    return image;
+}
+
 - (NSImage *)renderScreenAdvancesWithBaseWidth:(CGFloat)baseWidth
                                       textInset:(CGFloat)textInset
                                    contentWidth:(CGFloat)contentWidth
@@ -1367,6 +1590,7 @@ static void _resolveFontHintingSPI(void) {
         case 3: modeName = @"Bitmap Strikes"; break;
         case 4: modeName = @"CT (screen adv)"; break;
         case 5: modeName = @"CT (bdat adv)"; break;
+        case 6: modeName = @"OS9 Antialias"; break;
     }
 
     // Font file path
@@ -1491,6 +1715,31 @@ static void _resolveFontHintingSPI(void) {
     // BitmapFontRenderer diagnostic
     if (self.bitmapRenderer) {
         [diag appendFormat:@"BFR:    %@\n", [self.bitmapRenderer diagnosticInfoForPPEM:ppem]];
+    }
+
+    // OS9 mode diagnostic: show which advances are being used
+    if (self.renderMode == 6) {
+        NSString *advModeName = @"Screen";
+        switch (self.os9AdvanceMode) {
+            case 1: advModeName = @"Round(CT)"; break;
+            case 2: advModeName = @"Floor(CT)"; break;
+            case 3: advModeName = @"Ceil(CT)"; break;
+        }
+        // Check for TrueType hinting tables
+        CFDataRef fpgm = CTFontCopyTable(ctFont, 'fpgm', 0);
+        CFDataRef prep = CTFontCopyTable(ctFont, 'prep', 0);
+        CFDataRef cvt = CTFontCopyTable(ctFont, 'cvt ', 0);
+        NSString *hintInfo = [NSString stringWithFormat:@"fpgm=%@ prep=%@ cvt=%@",
+            fpgm ? @"Y" : @"N", prep ? @"Y" : @"N", cvt ? @"Y" : @"N"];
+        if (fpgm) CFRelease(fpgm);
+        if (prep) CFRelease(prep);
+        if (cvt) CFRelease(cvt);
+        [diag appendFormat:@"OS9:    %@  %ldx  asc=%.0f desc=%.0f lh=%.0f  %@\n",
+         advModeName, (long)self.os9Oversample,
+         ceil(CTFontGetAscent(ctFont)),
+         ceil(CTFontGetDescent(ctFont)),
+         ceil(CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont)),
+         hintInfo];
     }
 
     // NSLayoutManager glyph X positions (with usesScreenFonts)
@@ -1637,6 +1886,23 @@ static void _resolveFontHintingSPI(void) {
     [self saveSettings];
 }
 
+- (void)os9OptionChanged:(id)sender {
+    self.os9AdvanceMode = self.os9AdvancePopup.indexOfSelectedItem;
+    self.os9Oversample = self.os9OversampleField.integerValue;
+    if (self.os9Oversample < 2) self.os9Oversample = 2;
+    if (self.os9Oversample > 8) self.os9Oversample = 8;
+    self.os9OversampleStepper.integerValue = self.os9Oversample;
+    [self renderText];
+    [self saveSettings];
+}
+
+- (void)os9OversampleStepperChanged:(id)sender {
+    self.os9Oversample = self.os9OversampleStepper.integerValue;
+    self.os9OversampleField.integerValue = self.os9Oversample;
+    [self renderText];
+    [self saveSettings];
+}
+
 #pragma mark - Resize
 
 - (void)scrollViewResized:(NSNotification *)notification {
@@ -1664,6 +1930,8 @@ static void _resolveFontHintingSPI(void) {
     [defaults setDouble:self.inspectorScale forKey:@"inspectorScale"];
     [defaults setDouble:self.kernValue forKey:@"kernValue"];
     [defaults setInteger:self.renderMode forKey:@"renderMode"];
+    [defaults setInteger:self.os9AdvanceMode forKey:@"os9AdvanceMode"];
+    [defaults setInteger:self.os9Oversample forKey:@"os9Oversample"];
 
     NSData *bgData = [NSArchiver archivedDataWithRootObject:self.textBackgroundColor];
     [defaults setObject:bgData forKey:@"backgroundColor"];
@@ -1743,8 +2011,21 @@ static void _resolveFontHintingSPI(void) {
 
     if ([defaults objectForKey:@"renderMode"]) {
         self.renderMode = [defaults integerForKey:@"renderMode"];
-        if (self.renderMode < 0 || self.renderMode > 5) self.renderMode = 0;
+        if (self.renderMode < 0 || self.renderMode > 6) self.renderMode = 0;
         [self.renderModePopup selectItemAtIndex:self.renderMode];
+    }
+
+    if ([defaults objectForKey:@"os9AdvanceMode"]) {
+        self.os9AdvanceMode = [defaults integerForKey:@"os9AdvanceMode"];
+        if (self.os9AdvanceMode < 0 || self.os9AdvanceMode > 3) self.os9AdvanceMode = 0;
+        [self.os9AdvancePopup selectItemAtIndex:self.os9AdvanceMode];
+    }
+
+    if ([defaults objectForKey:@"os9Oversample"]) {
+        self.os9Oversample = [defaults integerForKey:@"os9Oversample"];
+        if (self.os9Oversample < 2 || self.os9Oversample > 8) self.os9Oversample = 4;
+        self.os9OversampleField.integerValue = self.os9Oversample;
+        self.os9OversampleStepper.integerValue = self.os9Oversample;
     }
 
     NSData *bgData = [defaults objectForKey:@"backgroundColor"];
