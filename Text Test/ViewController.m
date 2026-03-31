@@ -1,7 +1,6 @@
 #import "ViewController.h"
 #import "TextRenderView.h"
 #import "BitmapFontRenderer.h"
-#import "OS9GlyphAtlas.h"
 #import <CoreText/CoreText.h>
 #import <dlfcn.h>
 
@@ -1116,20 +1115,41 @@ static void _resolveFontHintingSPI(void) {
     return image;
 }
 
-/// Mac OS 9 antialiased text rendering using pre-rendered FreeType glyph atlas.
-/// The atlas was generated with the true Mac OS 9 algorithm: TrueType hinting at 12ppem,
-/// mono rasterization at 4x, NxN box-filter downsample. This produces crisp H/V stems
-/// because hinting snaps outlines to the 1x pixel grid before oversampled rasterization.
+/// Mac OS 9 antialiased text rendering using embedded bitmap strike (bloc/bdat).
+/// The font contains a grayscale (bitDepth=8) bitmap strike at 12ppem, generated
+/// with the true Mac OS 9 algorithm: TrueType hinting at 12ppem via FreeType v35
+/// interpreter, mono rasterization at 4x, NxN box-filter downsample.
 - (NSImage *)renderOS9AntialiasWithBaseWidth:(CGFloat)baseWidth
                                     textInset:(CGFloat)textInset
                                  contentWidth:(CGFloat)contentWidth
                                     textWidth:(CGFloat *)outTextWidth
                                    textHeight:(CGFloat *)outTextHeight {
-    // Atlas metrics from FreeType: ascender=12, descender=3, height=16 (Charcoal OS9 at 12ppem)
-    NSInteger ascender = 12;
-    NSInteger lineHeight = 16;
+    // Init BitmapFontRenderer for the current font
+    NSFont *font = self.currentFont;
+    CTFontRef ctFont = CTFontCreateWithName((__bridge CFStringRef)font.fontName,
+                                            font.pointSize, NULL);
+    NSURL *fontURL = (__bridge_transfer NSURL *)CTFontCopyAttribute(ctFont, kCTFontURLAttribute);
+    CFRelease(ctFont);
 
-    // Compute positions with line wrapping using atlas advances
+    NSString *fontPath = fontURL.path;
+    if (!fontPath) return nil;
+
+    if (!self.bitmapRenderer || ![fontPath isEqualToString:self.bitmapRenderer.fontPath]) {
+        self.bitmapRenderer = [[BitmapFontRenderer alloc] initWithFontPath:fontPath];
+    }
+    if (!self.bitmapRenderer) return nil;
+
+    NSInteger ppem = 12;
+    NSInteger actualPPEM = [self.bitmapRenderer nearestPPEM:ppem];
+    if (actualPPEM != ppem) return nil;
+
+    // Get line metrics from the bitmap strike
+    CGFloat strikeAscender, strikeDescender;
+    [self.bitmapRenderer getMetricsForPPEM:ppem ascender:&strikeAscender descender:&strikeDescender];
+    NSInteger ascender = (NSInteger)strikeAscender;
+    NSInteger lineHeight = (NSInteger)(strikeAscender - strikeDescender);
+
+    // Compute positions with line wrapping using bitmap strike advances
     NSInteger charCount = (NSInteger)self.displayText.length;
     UniChar *characters = malloc(sizeof(UniChar) * charCount);
     [self.displayText getCharacters:characters range:NSMakeRange(0, charCount)];
@@ -1156,12 +1176,8 @@ static void _resolveFontHintingSPI(void) {
             continue;
         }
 
-        // Look up advance from atlas
-        NSInteger advance = 0;
-        if (ch >= OS9_ATLAS_FIRST_CHAR && ch <= OS9_ATLAS_LAST_CHAR) {
-            const OS9GlyphInfo *glyph = &os9_atlas_glyphs[ch - OS9_ATLAS_FIRST_CHAR];
-            advance = glyph->advance;
-        }
+        // Look up advance from bitmap strike
+        NSInteger advance = [self.bitmapRenderer bdatAdvanceForCharacter:ch ppem:ppem];
         if (self.kernValue != 0.0) advance += (NSInteger)self.kernValue;
 
         // Word wrap
@@ -1223,34 +1239,30 @@ static void _resolveFontHintingSPI(void) {
     // Alpha buffer tracks max foreground alpha per pixel (for overlap handling)
     uint8_t *alphaMap = calloc(width1x * height1x, sizeof(uint8_t));
 
-    // Blit each glyph from the atlas
+    // Blit each glyph from the bitmap strike
     for (NSInteger i = 0; i < charCount; i++) {
         UniChar ch = characters[i];
         if (ch == '\n' || ch == '\r') continue;
-        if (ch < OS9_ATLAS_FIRST_CHAR || ch > OS9_ATLAS_LAST_CHAR) continue;
 
-        const OS9GlyphInfo *glyph = &os9_atlas_glyphs[ch - OS9_ATLAS_FIRST_CHAR];
-        if (glyph->width == 0 || glyph->height == 0) continue;
+        BigGlyphMetrics metrics;
+        uint32_t dataSize;
+        const uint8_t *pixels = [self.bitmapRenderer bitmapForCharacter:ch ppem:ppem
+                                                                metrics:&metrics dataSize:&dataSize];
+        if (!pixels || metrics.width == 0 || metrics.height == 0) continue;
 
-        NSInteger glyphX = (NSInteger)(textInset + xPositions[i]) + glyph->bearing_x;
-        // Bitmap data is stored top-to-bottom (y=0 = top of image).
-        // Baseline for this line in memory (top-down) coordinates:
+        NSInteger glyphX = (NSInteger)(textInset + xPositions[i]) + metrics.horiBearingX;
         NSInteger baselineY = (NSInteger)textInset + ascender + lineNumbers[i] * lineHeight;
-        // Glyph top is bearing_y pixels above baseline:
-        NSInteger glyphTopY = baselineY - glyph->bearing_y;
+        NSInteger glyphTopY = baselineY - metrics.horiBearingY;
 
-        const uint8_t *pixels = &os9_atlas_pixels[glyph->pixel_offset];
-
-        for (NSInteger gy = 0; gy < glyph->height; gy++) {
-            // Atlas pixel row 0 = top of glyph, gy increases downward
+        for (NSInteger gy = 0; gy < metrics.height; gy++) {
             NSInteger outY = glyphTopY + gy;
             if (outY < 0 || outY >= height1x) continue;
 
-            for (NSInteger gx = 0; gx < glyph->width; gx++) {
+            for (NSInteger gx = 0; gx < metrics.width; gx++) {
                 NSInteger outX = glyphX + gx;
                 if (outX < 0 || outX >= width1x) continue;
 
-                uint8_t alpha = pixels[gy * glyph->width + gx];
+                uint8_t alpha = pixels[gy * metrics.width + gx];
                 if (alpha == 0) continue;
 
                 // Max blending: only write if this pixel is more foreground
@@ -1266,7 +1278,6 @@ static void _resolveFontHintingSPI(void) {
                     out[1] = fgG;
                     out[2] = fgR;
                 } else {
-                    // Blend: output = bg * (1-a) + fg * a
                     int a = alpha;
                     int ia = 255 - alpha;
                     out[0] = (uint8_t)((bgB * ia + fgB * a + 127) / 255);

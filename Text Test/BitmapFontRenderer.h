@@ -1,5 +1,17 @@
 #import <Cocoa/Cocoa.h>
 
+// bigGlyphMetrics from bdat imageFormat 6
+typedef struct {
+    uint8_t height;
+    uint8_t width;
+    int8_t horiBearingX;
+    int8_t horiBearingY;
+    uint8_t horiAdvance;
+    int8_t vertBearingX;
+    int8_t vertBearingY;
+    uint8_t vertAdvance;
+} BigGlyphMetrics;
+
 @interface BitmapFontRenderer : NSObject
 
 - (instancetype)initWithFontPath:(NSString *)path;
@@ -49,6 +61,17 @@
 
 /// Whether this renderer is using NFNT resources (vs. bloc/bdat TrueType strikes).
 @property (nonatomic, readonly) BOOL usesNFNT;
+
+/// Get the bit depth (1=mono, 8=grayscale) for a strike at a given ppem.
+/// Returns 0 if no strike exists for the given ppem.
+- (uint8_t)bitDepthForPPEM:(NSInteger)ppem;
+
+/// Get raw bitmap data + metrics for a character at a given ppem.
+/// Returns NULL if no bitmap exists. Caller does NOT free the returned pointer.
+- (const uint8_t *)bitmapForCharacter:(unichar)ch
+                                 ppem:(NSInteger)ppem
+                              metrics:(BigGlyphMetrics *)outMetrics
+                             dataSize:(uint32_t *)outSize;
 
 /// Diagnostic string showing available strikes and data source info.
 - (NSString *)diagnosticInfoForPPEM:(NSInteger)ppem;

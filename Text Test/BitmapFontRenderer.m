@@ -17,6 +17,7 @@ typedef struct {
     uint32_t bdatBaseOffset;           // base offset of bdat table
     uint16_t firstGlyph;
     uint16_t lastGlyph;
+    uint8_t bitDepth;  // 1 = monochrome, 8 = grayscale
 } StrikeInfo;
 
 typedef struct {
@@ -38,17 +39,7 @@ typedef struct {
     uint32_t widOffTableStart; // byte offset within NFNT resource
 } NFNTStrike;
 
-// bigGlyphMetrics from bdat imageFormat 6
-typedef struct {
-    uint8_t height;
-    uint8_t width;
-    int8_t horiBearingX;
-    int8_t horiBearingY;
-    uint8_t horiAdvance;
-    int8_t vertBearingX;
-    int8_t vertBearingY;
-    uint8_t vertAdvance;
-} BigGlyphMetrics;
+// BigGlyphMetrics is declared in BitmapFontRenderer.h
 
 #pragma mark - Byte Reading Helpers
 
@@ -420,6 +411,7 @@ static int8_t readS8(const uint8_t *p) {
 
     // Find a format 12 subtable (preferred) or format 4
     uint32_t format12Off = 0;
+    uint32_t format4Off = 0;
 
     for (uint16_t i = 0; i < numSubtables; i++) {
         uint32_t recOff = offset + 4 + i * 8;
@@ -431,7 +423,9 @@ static int8_t readS8(const uint8_t *p) {
         uint16_t format = readU16(_bytes + subtableOffset);
         if (format == 12) {
             format12Off = subtableOffset;
-            break;
+            break; // preferred, stop looking
+        } else if (format == 4 && format4Off == 0) {
+            format4Off = subtableOffset;
         }
     }
 
@@ -447,6 +441,67 @@ static int8_t readS8(const uint8_t *p) {
                 _cmapGroups[i].startChar = readU32(_bytes + gOff);
                 _cmapGroups[i].endChar = readU32(_bytes + gOff + 4);
                 _cmapGroups[i].startGlyph = readU32(_bytes + gOff + 8);
+            }
+        }
+    } else if (format4Off) {
+        [self parseCmapFormat4:format4Off];
+    }
+}
+
+- (void)parseCmapFormat4:(uint32_t)offset {
+    if (offset + 14 > _length) return;
+
+    uint16_t segCount = readU16(_bytes + offset + 6) / 2;
+    if (segCount == 0 || segCount > 10000) return;
+
+    uint32_t endCodesOff = offset + 14;
+    uint32_t startCodesOff = endCodesOff + segCount * 2 + 2; // +2 for reservedPad
+    uint32_t idDeltaOff = startCodesOff + segCount * 2;
+    uint32_t idRangeOff = idDeltaOff + segCount * 2;
+
+    if (idRangeOff + segCount * 2 > _length) return;
+
+    // First pass: count how many CmapGroup entries we need.
+    // Each contiguous range of characters sharing a delta becomes one group.
+    // For simplicity, create one group per character (at most ~65K).
+    uint32_t totalChars = 0;
+    for (uint16_t seg = 0; seg < segCount; seg++) {
+        uint16_t startCode = readU16(_bytes + startCodesOff + seg * 2);
+        uint16_t endCode = readU16(_bytes + endCodesOff + seg * 2);
+        if (startCode == 0xFFFF) break;
+        totalChars += (endCode - startCode + 1);
+    }
+    if (totalChars == 0 || totalChars > 100000) return;
+
+    _cmapGroups = (CmapGroup *)malloc(totalChars * sizeof(CmapGroup));
+    _cmapGroupCount = 0;
+
+    for (uint16_t seg = 0; seg < segCount; seg++) {
+        uint16_t endCode = readU16(_bytes + endCodesOff + seg * 2);
+        uint16_t startCode = readU16(_bytes + startCodesOff + seg * 2);
+        int16_t idDelta = (int16_t)readU16(_bytes + idDeltaOff + seg * 2);
+        uint16_t idRangeOffset = readU16(_bytes + idRangeOff + seg * 2);
+
+        if (startCode == 0xFFFF) break;
+
+        for (uint32_t c = startCode; c <= endCode; c++) {
+            uint32_t glyphID;
+            if (idRangeOffset == 0) {
+                glyphID = (uint32_t)((int32_t)c + idDelta) & 0xFFFF;
+            } else {
+                uint32_t glyphIdxOff = idRangeOff + seg * 2 + idRangeOffset + (c - startCode) * 2;
+                if (glyphIdxOff + 2 > _length) continue;
+                glyphID = readU16(_bytes + glyphIdxOff);
+                if (glyphID != 0) {
+                    glyphID = (uint32_t)((int32_t)glyphID + idDelta) & 0xFFFF;
+                }
+            }
+
+            if (glyphID != 0 && _cmapGroupCount < totalChars) {
+                _cmapGroups[_cmapGroupCount].startChar = c;
+                _cmapGroups[_cmapGroupCount].endChar = c;
+                _cmapGroups[_cmapGroupCount].startGlyph = glyphID;
+                _cmapGroupCount++;
             }
         }
     }
@@ -487,6 +542,8 @@ static int8_t readS8(const uint8_t *p) {
         _strikes[_strikeCount].bdatBaseOffset = bdatOff;
         _strikes[_strikeCount].firstGlyph = firstGlyph;
         _strikes[_strikeCount].lastGlyph = lastGlyph;
+        uint8_t bitDepth = (so + 46 < _length) ? _bytes[so + 46] : 1;
+        _strikes[_strikeCount].bitDepth = (bitDepth == 0) ? 1 : bitDepth;
         _strikeCount++;
     }
 }
@@ -877,15 +934,30 @@ static int8_t readS8(const uint8_t *p) {
             NSInteger drawX = (NSInteger)(penX + metrics.horiBearingX);
             NSInteger drawY = (NSInteger)(penY + ascender - metrics.horiBearingY);
 
-            NSInteger rowStride = (metrics.width + 7) / 8;
-
-            for (NSInteger row = 0; row < metrics.height; row++) {
-                const uint8_t *rowData = pixelData + row * rowStride;
-                for (NSInteger col = 0; col < metrics.width; col++) {
-                    uint8_t byte = rowData[col / 8];
-                    uint8_t bit = (byte >> (7 - (col % 8))) & 1;
-                    if (bit) {
-                        CGContextFillRect(ctx, CGRectMake(drawX + col, drawY + row, 1, 1));
+            if (_strikes[si].bitDepth == 8) {
+                // Grayscale: each byte is an 8-bit alpha value
+                for (NSInteger row = 0; row < metrics.height; row++) {
+                    const uint8_t *rowData = pixelData + row * metrics.width;
+                    for (NSInteger col = 0; col < metrics.width; col++) {
+                        uint8_t alpha = rowData[col];
+                        if (alpha > 0) {
+                            CGContextSetAlpha(ctx, alpha / 255.0);
+                            CGContextFillRect(ctx, CGRectMake(drawX + col, drawY + row, 1, 1));
+                        }
+                    }
+                }
+                CGContextSetAlpha(ctx, 1.0);
+            } else {
+                // Monochrome: bit-packed, MSB-first
+                NSInteger rowStride = (metrics.width + 7) / 8;
+                for (NSInteger row = 0; row < metrics.height; row++) {
+                    const uint8_t *rowData = pixelData + row * rowStride;
+                    for (NSInteger col = 0; col < metrics.width; col++) {
+                        uint8_t byte = rowData[col / 8];
+                        uint8_t bit = (byte >> (7 - (col % 8))) & 1;
+                        if (bit) {
+                            CGContextFillRect(ctx, CGRectMake(drawX + col, drawY + row, 1, 1));
+                        }
                     }
                 }
             }
@@ -989,6 +1061,28 @@ static int8_t readS8(const uint8_t *p) {
     return maxPenX - origin.x;
 }
 
+- (uint8_t)bitDepthForPPEM:(NSInteger)ppem {
+    for (NSInteger i = 0; i < _strikeCount; i++) {
+        if (_strikes[i].ppem == ppem) return _strikes[i].bitDepth;
+    }
+    return 0;
+}
+
+- (const uint8_t *)bitmapForCharacter:(unichar)ch
+                                 ppem:(NSInteger)ppem
+                              metrics:(BigGlyphMetrics *)outMetrics
+                             dataSize:(uint32_t *)outSize {
+    if (_useNFNT) return NULL; // NFNT doesn't use BigGlyphMetrics
+
+    uint32_t glyphID = [self glyphIDForCharacter:(uint32_t)ch];
+    if (glyphID == 0 && ch != 0) return NULL;
+
+    NSInteger si = [self strikeIndexForPPEM:ppem];
+    if (si < 0) return NULL;
+
+    return [self bitmapForGlyph:glyphID strikeIndex:si metrics:outMetrics dataSize:outSize];
+}
+
 - (NSString *)diagnosticInfoForPPEM:(NSInteger)ppem {
     NSMutableString *info = [NSMutableString string];
     if (_useNFNT) {
@@ -1034,7 +1128,7 @@ static int8_t readS8(const uint8_t *p) {
         [info appendFormat:@"bloc/bdat: %ld strikes [", (long)_strikeCount];
         for (NSInteger i = 0; i < _strikeCount; i++) {
             if (i > 0) [info appendString:@","];
-            [info appendFormat:@"%ld", (long)_strikes[i].ppem];
+            [info appendFormat:@"%ld(%dbit)", (long)_strikes[i].ppem, _strikes[i].bitDepth];
         }
         [info appendString:@"]"];
     }
