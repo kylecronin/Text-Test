@@ -1022,7 +1022,7 @@ static void _resolveFontHintingSPI(void) {
             advance = adv ? adv.doubleValue : 6.0;
         } else {
             CGSize ctAdv;
-            CTFontGetAdvancesForGlyphs(ctFont, kCTFontOrientationHorizontal, &glyphs[i], &ctAdv, 1);
+            CTFontGetAdvancesForGlyphs(ctFont, kCTFontDefaultOrientation, &glyphs[i], &ctAdv, 1);
             advance = round(ctAdv.width);
         }
         if (self.kernValue != 0.0) advance += self.kernValue;
@@ -1079,10 +1079,14 @@ static void _resolveFontHintingSPI(void) {
     CGContextSetRGBFillColor(cgCtx, fgRGB.redComponent, fgRGB.greenComponent,
                              fgRGB.blueComponent, fgRGB.alphaComponent);
 
-    // Draw glyphs at bdat-computed positions using CTFontDrawGlyphs (outline fallback)
+    // Draw glyphs at bdat-computed positions using CGContextShowGlyphsAtPositions (10.5+)
     CGContextSaveGState(cgCtx);
     CGContextTranslateCTM(cgCtx, 0, textHeight);
     CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    CGFontRef cgFont = CTFontCopyGraphicsFont(ctFont, NULL);
+    CGContextSetFont(cgCtx, cgFont);
+    CGContextSetFontSize(cgCtx, CTFontGetSize(ctFont));
 
     CGFloat baseline = textInset + ascender;
     CGFloat lineStartY = 0;
@@ -1095,8 +1099,10 @@ static void _resolveFontHintingSPI(void) {
         prevX = xPositions[i];
         CGFloat drawY = textHeight - (baseline + lineStartY);
         CGPoint pos = CGPointMake(drawX, drawY);
-        CTFontDrawGlyphs(ctFont, &glyphs[i], &pos, 1, cgCtx);
+        CGContextShowGlyphsAtPositions(cgCtx, &glyphs[i], &pos, 1);
     }
+
+    CGFontRelease(cgFont);
     CGContextRestoreGState(cgCtx);
 
     free(characters);
@@ -1407,10 +1413,13 @@ static void _resolveFontHintingSPI(void) {
                              fgRGB.blueComponent, fgRGB.alphaComponent);
 
     // Draw glyphs one by one at screen font positions
-    // CTFontDrawGlyphs uses the flipped CG context, so we need to un-flip for text
     CGContextSaveGState(cgCtx);
     CGContextTranslateCTM(cgCtx, 0, textHeight);
     CGContextScaleCTM(cgCtx, 1.0, -1.0);
+
+    CGFontRef cgFont = CTFontCopyGraphicsFont(ctFont, NULL);
+    CGContextSetFont(cgCtx, cgFont);
+    CGContextSetFontSize(cgCtx, CTFontGetSize(ctFont));
 
     CGFloat baseline = textInset + [screenFont ascender];
     CGFloat lineStartY = 0;
@@ -1424,8 +1433,10 @@ static void _resolveFontHintingSPI(void) {
         prevX = xPositions[i];
         CGFloat drawY = textHeight - (baseline + lineStartY);
         CGPoint pos = CGPointMake(drawX, drawY);
-        CTFontDrawGlyphs(ctFont, &glyphs[i], &pos, 1, cgCtx);
+        CGContextShowGlyphsAtPositions(cgCtx, &glyphs[i], &pos, 1);
     }
+
+    CGFontRelease(cgFont);
     CGContextRestoreGState(cgCtx);
 
     free(characters);
@@ -1597,7 +1608,7 @@ static void _resolveFontHintingSPI(void) {
 
     // CT advances (fractional, from outline metrics)
     CGSize *advances = malloc(sizeof(CGSize) * maxChars);
-    CTFontGetAdvancesForGlyphs(ctFont, kCTFontOrientationHorizontal, glyphs, advances, maxChars);
+    CTFontGetAdvancesForGlyphs(ctFont, kCTFontDefaultOrientation, glyphs, advances, maxChars);
     [diag appendString:@"CT adv: "];
     for (NSInteger i = 0; i < maxChars; i++) {
         [diag appendFormat:@"%.1f ", advances[i].width];
